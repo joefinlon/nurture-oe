@@ -125,13 +125,15 @@ Done 2026-10-14 (`docs/reports/task_d_coreg.md`; folded into v1.11, appendix §A
 
 ### 2.1 TAMUice2016 (`tamuice2016`) — lidar and visible/NIR ice source `[DECISION D18]`
 
-- Local data: `Data_0.2_15.25/` only (0.2–15.25 µm, 396 wavelengths); the 16.4–99 µm set is absent and not needed.
+- Local data: `~/Documents/data/SSP/TAMUice2016-1-0/Data_0.2_15.25/` only (0.2–15.25 µm, 396 wavelengths); the 16.4–99 µm set is absent and not needed. *(2026-11-20: the folder is `TAMUice2016-1-0`, not `-1.0`; `config/paths.yaml` corrected, as was `TAMUoic2019-1-1`.)*
 - Nine habits × three roughness levels (`Rough000` smooth, `Rough003` moderate, `Rough050` severe).
 - Folder names: `single_column`, `plate`, `hollow_column` (README says `HC`), `droxtal`, `HBR`, `SBR`, `8_columns`, `5_plates`, `10_plates`.
 - `isca.dat`: 74 844 rows = 396 λ × 189 sizes, **size varies fastest**. Columns: λ (µm), $D_{\max}$ (µm), volume (µm³), projected area (µm²), $Q_{\text{ext}}$, $\omega_0$, $g$. Sizes 2–10 000 µm.
 - Phase-matrix files: `P11.dat`, `P12.dat`, `P22.dat`, `P33.dat`, **`P43.dat`** (README lists P34), `P44.dat`. Each has one header line of 498 scattering angles (0–180°), then 74 844 rows in the same order as `isca.dat`. **P12…P44 are stored as ratios to P11.** $\iint P_{11}\,d\Omega = 4\pi$ — equivalent to `index.md` §4.2's $\int_0^\pi P_{11}\sin\theta\,d\theta = 2$.
 - Size: about 600 MB of ASCII per P-file, about 97 GB total.
-- Still unverified `[GAP G20]`: which native wavelengths bracket 0.355, 0.532, 0.935, 1.064 and 1.645 µm (wavelength interpolation is an $\mathbf{M}$ term); refractive-index source and temperature treatment.
+- Still unverified `[GAP G20]`: which native wavelengths bracket 0.355, 0.532, 0.935, 1.064 and 1.645 µm (wavelength interpolation is an $\mathbf{M}$ term); refractive-index source and temperature treatment. *(2026-11-20: 0.532 µm is bracketed by the native 0.53 and 0.54 µm; there is no 0.532.)*
+- *(2026-11-20)* The P-files have fixed-width lines (7 968 characters + newline; 74 845 lines, header included), so one wavelength block is read by seeking. The README calls the fifth element "P34" in its text and lists `P43.dat`; the file name is kept. Against Lorenz–Mie for near-spherical droxtals (D = 2–4 µm) the stored P43/P11 anti-correlates with Mie's $P_{34}/P_{11} = \mathrm{Im}(S_2S_1^*)/P_{11}$ (r ≈ −0.7 to −0.8), i.e. the file holds the conventional $P_{43} = -P_{34}$. $\int P_{11}\sin\theta\,d\theta$ on the native 498-angle grid is 2 within 0.1 % for $D \le 100$ µm but falls to 1.94 at 1 mm and 1.02 at 10 mm (8_columns, Rough050): the 0.01° first step does not resolve the forward peak of large crystals.
+- Reader: `nurture_oe.ssp.tamuice2016` (`read_isca`, `read_block`, `denormalize`, `mueller_elements`); cache `<cache_dir>/tamuice2016/<habit>_<roughness>_<nm>nm.nc`.
 - Known physics caveat: the Yang-lineage backscatter-peak approximation near 180° for $D \gtrsim 40$ µm `[OPEN O26]`.
 
 **`legacy/parse_yang_db.ipynb`** — the logic is sound (it de-normalizes P12…P44 by multiplying by P11, and computes $C_{\text{ext}} = Q_{\text{ext}} \times$ area). Issues to fix when porting:

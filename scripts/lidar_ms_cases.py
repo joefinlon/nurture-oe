@@ -110,9 +110,9 @@ RANGE_TOP = 9000.0                # range to the first cloud top [m] unless a ca
 class Cls:
     """One particle class of a campaign case: tables (theta, mats), near-180 table, descriptor."""
 
-    def __init__(self, name, kind, theta, mats, a_eq, near, descriptor="table"):
+    def __init__(self, name, kind, theta, mats, a_eq, near, descriptor="table", omega=1.0, meta=None):
         self.name, self.kind, self.theta, self.mats, self.a_eq = name, kind, theta, mats, a_eq
-        self.near, self.descriptor = near, descriptor
+        self.near, self.descriptor, self.omega, self.meta = near, descriptor, omega, dict(meta or {})
 
 
 def near_from_matrices(theta, mats, x_max=0.5, n=501):
@@ -167,6 +167,9 @@ def build_case(name, classes, layers, range_top=RANGE_TOP, n_bins=None, meta=Non
         a[N_ABOVE + i0:N_ABOVE + i0 + n, j] += al
     a[:, -1] = ALPHA_MOL
     theta = np.unique(np.concatenate([c.theta for c in cls]))
+    # 4x nodes through the forward region: the piecewise-linear tables are unchanged, but the trapezoid check
+    # of PhaseTables then agrees with the closed-form integral that the Monte Carlo samples (< 1e-3)
+    theta = np.unique(np.concatenate([tb.refine(theta[theta <= 0.35], 4), theta]))
     mats = []
     for c in cls:
         m = {k: np.interp(theta, c.theta, v) for k, v in c.mats.items()}
@@ -178,16 +181,23 @@ def build_case(name, classes, layers, range_top=RANGE_TOP, n_bins=None, meta=Non
     g = np.broadcast_to(np.array([fx.asymmetry(theta, m["P11"]) for m in mats]), sh).copy()
     dpi = np.array([(m["P11"][-1] - m["P22"][-1]) / (m["P11"][-1] + m["P22"][-1]) for m in mats])
     dpi[-1] = 0.0
+    om = np.broadcast_to(np.array([c.omega for c in cls]), sh).copy()
     opt = OpticalProfile(kinds=tuple(c.kind for c in cls), descriptors=tuple(c.descriptor for c in cls),
-                         names=tuple(c.name for c in cls), alpha=a[None], omega=np.ones(sh), g=g, a_eq=ae,
+                         names=tuple(c.name for c in cls), alpha=a[None], omega=om, g=g, a_eq=ae,
                          beta=np.zeros(sh), delta=np.broadcast_to(dpi, sh).copy(),
                          near_index=np.zeros(sh, np.int64))
-    opt = opt.replace(beta=tb.backscatter_from_tables(a, np.ones((N, J)), ph)[None])
+    opt = opt.replace(beta=tb.backscatter_from_tables(a, om[0], ph)[None])
     at = a.sum(-1)
     tau = np.cumsum(at * DR) - 0.5 * at * DR
     near = {c.name: c.near for c in cls if c.near is not None}
+    import hashlib
+    h = hashlib.sha1()
+    for arr in (r, opt.alpha, opt.beta, opt.omega, opt.a_eq, ph.theta, ph.P11, ph.P22, ph.P33, ph.P34, ph.P44):
+        h.update(np.ascontiguousarray(arr, dtype=float).tobytes())
     return dict(grid=RangeGrid(r), optics=opt, phase=ph, near=near, tau_mid=tau, cloud=a[:, :-1].sum(-1) > 0,
-                name=name, instrument=HALO, meta=dict(meta or {}, range_top_m=range_top))
+                key=h.hexdigest()[:10],
+                name=name, instrument=HALO,
+                meta=dict(meta or {}, range_top_m=range_top, classes={c.name: c.meta for c in cls if c.meta}))
 
 
 def n_to_tau(alpha, tau=TAU_DEPTH):
@@ -203,13 +213,68 @@ def liquid_case(alpha_km, a_um, range_top_m=RANGE_TOP):
 
 
 def ice_case(alpha_km, a_um, table="synthetic"):
-    """Ice set (§C.4.5): one ice layer to one-way tau >= 4 or 3 km deep, whichever is shallower."""
+    """Ice set (§C.4.5): one ice layer to one-way tau >= 4 or 3 km deep, whichever is shallower.
+    table: "synthetic" or a TAMUice2016 habit (Rough050, exponential PSD in D_max)."""
     al = alpha_km * 1e-3
     n = min(n_to_tau(al), int(ICE_MAX_DEPTH / DR))
-    if table != "synthetic":
-        raise ValueError("TAMUice2016 tables arrive with step R")
-    return build_case(f"ice_{table}_a{alpha_km:g}_r{a_um:g}", [ice_synthetic_class(a_um)], [(0, 0, n, al)],
+    c = ice_synthetic_class(a_um) if table == "synthetic" else tamu_ice_class(table, a_um)
+    return build_case(f"ice_{table}_a{alpha_km:g}_r{a_um:g}", [c], [(0, 0, n, al)],
                       meta=dict(set="ice", table=table, alpha_km=alpha_km, a_um=a_um))
+
+
+# --- TAMUice2016 bulk tables (test configuration, not the S1 LUT design) ---------------------------------
+TAMU_WAVELENGTH_UM = 0.532        # requested; the reader uses the native 0.53 um [GAP G20]
+TAMU_ROUGHNESS = "Rough050"
+TAMU_HABITS = ("8_columns", "single_column", "plate")
+
+
+def exponential_weights(dmax, area, a_um):
+    """Quadrature weights of N(D) ~ exp(-lam D) on the native D_max nodes (trapezoid in D), with lam such
+    that sqrt(<A>/pi) = a (area-equivalent radius of the PSD-mean projected area, the a_eq definition of the
+    droplet fixture). Returns (weights, lam [1/um])."""
+    from scipy.optimize import brentq
+    dw = np.gradient(dmax)                                 # trapezoid-like node weights on the irregular grid
+
+    def resid(loglam):
+        n = np.exp(-np.exp(loglam) * dmax) * dw
+        return np.sqrt((n * area).sum() / n.sum() / np.pi) - a_um
+    loglam = brentq(resid, np.log(1e-5), np.log(5.0))
+    lam = float(np.exp(loglam))
+    return np.exp(-lam * dmax) * dw, lam
+
+
+@lru_cache(maxsize=None)
+def tamu_bulk(habit, a_um, roughness=TAMU_ROUGHNESS):
+    """PSD-averaged TAMUice2016 phase matrix at 0.53 um: weights N(D) C_sca(D); P11 renormalized to
+    int P11 sin = 2 on the native grid (factor reported). Returns (theta [rad], mats, omega, meta)."""
+    from lidar_ms.mc import fixtures as fx
+    from nurture_oe.ssp import tamuice2016 as tamu
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ds = tamu.read_block(habit, roughness, TAMU_WAVELENGTH_UM)
+    m = tamu.mueller_elements(ds)
+    D, A = ds["dmax"].values, ds["projected_area"].values
+    w, lam = exponential_weights(D, A, a_um)
+    c_ext = ds["qext"].values * A
+    c_sca = c_ext * ds["ssa"].values
+    ws = w * c_sca
+    th = np.deg2rad(ds["angle"].values)
+    mats = {k: (ws[:, None] * v).sum(0) / ws.sum() for k, v in m.items()}
+    norm = float(fx.sphere_integral(th, mats["P11"]))
+    mats = {k: v * 2.0 / norm for k, v in mats.items()}
+    omega = float((w * c_sca).sum() / (w * c_ext).sum())
+    d_pi = float((mats["P11"][-1] - mats["P22"][-1]) / (mats["P11"][-1] + mats["P22"][-1]))
+    meta = dict(habit=habit, roughness=roughness, wavelength_um=float(ds.attrs["wavelength_um"]), lam_per_um=lam,
+                mean_dmax_um=float((w * D).sum() / w.sum()), p11_norm_before=norm / 2.0, omega=omega, delta_pi=d_pi,
+                lidar_ratio_sr=float(4 * np.pi / (omega * mats["P11"][-1])), psd="exponential in D_max (gamma mu = 0)")
+    return th, mats, omega, meta
+
+
+def tamu_ice_class(habit, a_um, name=None):
+    th, mats, omega, meta = tamu_bulk(habit, a_um)
+    return Cls(name or f"ice_{habit}", "ice", th, mats, a_um * 1e-6, near_from_matrices(th, mats), omega=omega,
+               meta=meta)
 
 
 def layered_cases():

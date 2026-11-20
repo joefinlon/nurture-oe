@@ -34,7 +34,7 @@ def seed_of(*parts):
 
 
 def level_path(case, eps, n, seed, polarized):
-    d = out_dir(f"lidar_ms_validation/runs/{case['name']}")
+    d = out_dir(f"lidar_ms_validation/runs/{case['name']}" + (f"_{case['key']}" if "key" in case else ""))
     return d / f"eps{eps:g}_n{n}_seed{seed}_{'pol' if polarized else 'sca'}.npz"
 
 

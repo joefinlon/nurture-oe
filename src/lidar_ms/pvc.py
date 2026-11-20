@@ -7,9 +7,37 @@ factors F_j (step 5) and the bin means (step 6) are evaluated afterwards on whol
 Branches use real parts only and both sides are computed with safe denominators, so every
 function accepts float64 or complex128 (§C.2.8).
 """
+from contextlib import contextmanager
+
 import numpy as np
 
 from .constants import COMPAT_ONE_THIRD, FORWARD_FRACTION_THRESHOLD, LOGMEAN_TOL
+
+# Validation-only switches for the documented alternatives of Dep4 and Dep10 (appendix C §C.2.9, [OPEN O42]).
+# Not part of SolverConfig: F(x) never uses them; set them only through `variants()` (campaign M12a).
+_VARIANTS = {}
+
+
+@contextmanager
+def variants(dep4=None, dep10=None):
+    """Temporarily switch Dep4 and/or Dep10 in native mode, for the M12a comparison with `mc`.
+
+    dep4 : {"paper", "coded"}  correlation of the coangle clip with the coangle variance (native, H08 Eq. 33)
+        or with zeta^2 (as coded in `fast_small_angle.c`).
+    dep10 : {"coded", "paper"}  energy of the second Gaussian T_b taken before the field-of-view clip (native,
+        as coded) or after it (H08 Eqs. 7-8).
+    """
+    old = dict(_VARIANTS)
+    for k, v, ok in (("dep4", dep4, ("paper", "coded")), ("dep10", dep10, ("coded", "paper"))):
+        if v is not None:
+            if v not in ok:
+                raise ValueError(f"{k} must be one of {ok}")
+            _VARIANTS[k] = v
+    try:
+        yield
+    finally:
+        _VARIANTS.clear()
+        _VARIANTS.update(old)
 
 
 def _safe(x, cond):
@@ -42,6 +70,8 @@ def propagate(dr, r_half, alpha_c, alpha_n, q, tu, rho_tr, rho_fov, kappa, recei
     """
     N, B = dr.shape
     dt = np.result_type(dr, alpha_c, alpha_n, q, float)
+    dep4_paper = native if "dep4" not in _VARIANTS else _VARIANTS["dep4"] == "paper"
+    dep10_paper = _VARIANTS.get("dep10") == "paper"
     third = 1.0 / 3.0 if native else COMPAT_ONE_THIRD
     rt2, rf2 = rho_tr ** 2, rho_fov ** 2
 
@@ -114,6 +144,8 @@ def propagate(dr, r_half, alpha_c, alpha_n, q, tu, rho_tr, rho_fov, kappa, recei
         s2r = np.where(clip, s2r_c, s2r)
         z2r = np.where(clip, z2r_c, z2r)
         cr = np.where(clip, cr_c, cr)
+        if dep10_paper:
+            Tb = T - Tr                               # after the clip (H08 Eqs. 7-8): Dep10 as in the paper
 
         # step 5: coangle variance of all forward-scattered photons (H08 Eqs. 32-33)
         Tg = T - tui
@@ -125,7 +157,7 @@ def propagate(dr, r_half, alpha_c, alpha_n, q, tu, rho_tr, rho_fov, kappa, recei
         gclip = ok & (np.real(s2g) > s2max)
         s2gs = _safe(s2g, gclip)
         csg = cg - s2g / R
-        den = s2gs * _safe(g2 if native else z2g, gclip)           # Dep4
+        den = s2gs * _safe(g2 if dep4_paper else z2g, gclip)       # Dep4
         rho2g = csg * csg / den
         g2 = np.where(gclip, g2 * (rho2g * s2max / s2gs + 1.0 - rho2g), g2)
 

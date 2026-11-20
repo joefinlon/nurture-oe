@@ -132,3 +132,49 @@ def packets_needed(st, mask, n, polarized=True):
         if polarized:
             f = max(f, np.nanmax((st["se_delta"][mask] / SE_DELTA) ** 2))
     return float(n * f)
+
+
+def run_case(case, eps_pair, workers, n_start=16_000_000, log=print):
+    """Doubling ladder for one case at the two epsilon values (rule 1, rule 4). Levels are cached; the
+    pooled result and the convergence mask are saved as `<cache>/lidar_ms_validation/summary/<case>.npz`.
+
+    Returns the summary dict.
+    """
+    sfile = out_dir("lidar_ms_validation/summary") / f"{case['name']}_{case['key']}.npz"
+    if sfile.exists():
+        z = np.load(sfile, allow_pickle=True)
+        return {k: z[k] for k in z.files}
+    mask = eval_mask(case)
+    pol = True
+    levels = {e: [] for e in eps_pair}
+    size, k = n_start, 0
+    while True:
+        for e in eps_pair:
+            levels[e].append(run_level(case, e, size, seed_of("campaign", case["key"], e, k), workers))
+        pooled = {e: pool(levels[e]) for e in eps_pair}
+        st = {e: stats(pooled[e], case["optics"].kinds) for e in eps_pair}
+        ab = [rule1ab(st[e], mask, pol) for e in eps_pair]
+        c_ok, sum_ok, worst = rule1c(st[eps_pair[0]], st[eps_pair[1]], mask, pol)
+        conv = ab[0][0] & ab[0][1] & ab[1][0] & ab[1][1] & c_ok
+        n_pooled = pooled[eps_pair[0]]["n"]
+        secs = max(p["seconds"] for p in pooled.values())
+        log(f"  {case['name']}: level {k} pooled {n_pooled:.2e} per run, {secs:.0f} s; converged "
+            f"{int(conv.sum())}/{int(mask.sum())}; sum agreement {sum_ok}; worst/t* {worst:.2f}")
+        if conv.all() and sum_ok:
+            status = "converged"
+            break
+        spp = secs / n_pooled
+        room = min(CAP_PACKETS - n_pooled, (CAP_SECONDS - secs) / spp)
+        if room < 0.25 * n_pooled:                         # the next doubling would mostly exceed the cap
+            status = "cap"
+            break
+        size, k = int(min(n_pooled, room)), k + 1
+    out = dict(name=case["name"], key=case["key"], status=status, eps=np.array(eps_pair), mask=mask,
+               converged=conv, sum_ok=sum_ok, n_packets=n_pooled, seconds=np.array([pooled[e]["seconds"] for e in eps_pair]),
+               thresholds=pooled[eps_pair[0]]["thresholds"])
+    for i, e in enumerate(eps_pair):
+        out[f"batches_{i}"] = pooled[e]["batches"]
+        out[f"events_{i}"] = pooled[e]["events_batches"]
+        out[f"spike_{i}"] = pooled[e]["spike"]
+    np.savez(sfile, **out)
+    return out

@@ -213,3 +213,54 @@ def test_fixture_halo_liquid_30():
     provisional = {7.5: 1.14, 37.5: 2.21, 67.5: 4.53, 97.5: 9.32}
     for depth, val in provisional.items():
         assert fz[fz[:, 1] == depth, 3][0] == pytest.approx(val, abs=0.005)
+
+
+# --- Dep4 / Dep10 variants (validation only, M12a; appendix C §C.2.9, [OPEN O42]) ------------------------
+def _dep_case():
+    """Liquid 10 km-1, a_eq 5 um, 15 m bins, HALO geometry: the case quoted for Dep10 in §C.2.9."""
+    from test_polarization import HALO as H, _liquid
+    g, o = _liquid([(0, (5, 45, 0.01))], n=60, a_eq=5e-6)
+    a = o.alpha[0].sum(-1)
+    tau = np.cumsum(a * 15.0) - 0.5 * a * 15.0
+    return g, o, H, (o.alpha[0, :, 0] > 0) & (tau <= 3)
+
+
+def test_variants_default_is_unchanged():
+    from lidar_ms import pvc as pv
+    g, o, H, _ = _dep_case()
+    cfg = SolverConfig(solver="pvc")
+    base = simulate(g, H, o, cfg)
+    with pv.variants():
+        same = simulate(g, H, o, cfg)
+    with pv.variants(dep4="paper", dep10="coded"):
+        explicit = simulate(g, H, o, cfg)
+    np.testing.assert_array_equal(base.beta_par, same.beta_par)
+    np.testing.assert_array_equal(base.beta_par, explicit.beta_par)
+    assert pv._VARIANTS == {}
+    with pytest.raises(ValueError):
+        with pv.variants(dep10="other"):
+            pass
+
+
+def test_variant_dep10_paper_size():
+    """Dep10 as in H08 Eqs. 7-8 changes the return by up to 8 % at one-way tau <= 3 (§C.2.9): 7.9 %."""
+    from lidar_ms import pvc as pv
+    g, o, H, m = _dep_case()
+    cfg = SolverConfig(solver="pvc")
+    base = simulate(g, H, o, cfg).total[0]
+    with pv.variants(dep10="paper"):
+        alt = simulate(g, H, o, cfg).total[0]
+    rel = np.abs(alt / base - 1)[m]
+    assert 0.07 <= rel.max() <= 0.09, rel.max()
+
+
+def test_variant_dep4_coded_only_where_clipped():
+    """Dep4 matters only when the coangle distribution is clipped (s_g^2 > s_max^2): zero above that depth."""
+    from lidar_ms import pvc as pv
+    g, o, H, m = _dep_case()
+    cfg = SolverConfig(solver="pvc")
+    base = simulate(g, H, o, cfg).total[0]
+    with pv.variants(dep4="coded"):
+        alt = simulate(g, H, o, cfg).total[0]
+    rel = np.abs(alt / base - 1)
+    assert rel[:6].max() == 0 and 0 < rel[m].max() < 0.01

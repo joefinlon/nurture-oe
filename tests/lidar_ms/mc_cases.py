@@ -1,4 +1,4 @@
-"""Cases shared by the Monte Carlo tests (X5-X9, P1-P4)."""
+"""Cases shared by the Monte Carlo tests (X5-X10, P1-P4), and the family-wise rule of §C.2.7 (rule 3)."""
 import numpy as np
 
 from lidar_ms import Instrument, McConfig, OpticalProfile, PhaseTables, RangeGrid, SolverConfig
@@ -59,3 +59,23 @@ def tau_mid(grid, optics):
     a = optics.alpha[0].sum(-1)
     dr = grid.dr[0]
     return np.cumsum(a * dr) - 0.5 * a * dr
+
+
+def family_limit(n_tests, n_batches=20):
+    """t* of appendix C §C.2.7 rule 3: the two-sided Student-t quantile (n_batches - 1 dof) at level
+    p1 / n_tests (Bonferroni), with p1 = P(|t| > 3) for one comparison (0.74 % for 20 batches).
+    3.0 for one comparison, 4.0 for 10, 4.9 for 75, 5.0 for 100, 5.5 for 300."""
+    from scipy.stats import t
+    p1 = 2 * t.sf(3.0, n_batches - 1)
+    return float(t.isf(p1 / n_tests / 2, n_batches - 1))
+
+
+def assert_family(dev, se, n_batches=20, total=None, floor=0.0, label=""):
+    """Rule 3: every |dev| <= t*(n) se (+ floor), with n = dev.size; and, if `total` = (dev_sum, se_sum) is
+    given (the sum over the tau <= 3 bins), |dev_sum| <= 3 se_sum."""
+    dev, se = np.asarray(dev, float), np.asarray(se, float)
+    lim = family_limit(dev.size, n_batches) * se + floor
+    assert np.all(np.abs(dev) <= lim), (label, dev.size, float(np.max(np.abs(dev) / lim)))
+    if total is not None:
+        d, s = total
+        assert abs(d) <= 3 * s, (label, "sum over tau <= 3", d / s)

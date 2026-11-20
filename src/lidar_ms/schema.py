@@ -358,8 +358,11 @@ class McConfig:
     polarized: bool = True
     seed: int = 0
     workers: int = 1
+    theta_wide_check: float = 0.3      # second large-angle threshold of the wide-angle tally [rad] (§C.2.7 rule 5)
 
     def __post_init__(self):
+        if not 0 < self.theta_wide_check < np.pi:
+            raise ValueError("McConfig.theta_wide_check must lie in (0, pi)")
         for nm in ("n_photons", "chunk", "max_order", "workers"):
             if int(getattr(self, nm)) < 1:
                 raise ValueError(f"McConfig.{nm} must be >= 1")
@@ -509,16 +512,23 @@ class Returns:
         """Small-angle multiple scattering: total - single - wide-angle, (P, N_out)."""
         return self.total - self._pad(self.beta_ss).sum(-1) - self.beta_wide.sum(-1)
 
+    def _no_polarization(self, d):
+        """NaN for profiles from the scalar Monte Carlo, whose beta_perp = 0 is not a result (§C.2.7)."""
+        scalar = np.asarray(self.closure_used == "mc_scalar", dtype=bool).reshape(-1, *([1] * (d.ndim - 1)))
+        return np.where(scalar, np.nan, d)
+
     @property
     def delta_volume(self) -> np.ndarray:
+        """beta_perp / beta_par summed over classes, (P, N_out); NaN in scalar Monte Carlo mode."""
         with np.errstate(divide="ignore", invalid="ignore"):
-            return self.beta_perp.sum(-1) / self.beta_par.sum(-1)
+            return self._no_polarization(self.beta_perp.sum(-1) / self.beta_par.sum(-1))
 
     @property
     def delta_particulate(self) -> np.ndarray:
+        """As delta_volume over the non-molecular classes; NaN in scalar Monte Carlo mode."""
         m = np.array([k != "molecular" for k in self.kinds])
         with np.errstate(divide="ignore", invalid="ignore"):
-            return self.beta_perp[..., m].sum(-1) / self.beta_par[..., m].sum(-1)
+            return self._no_polarization(self.beta_perp[..., m].sum(-1) / self.beta_par[..., m].sum(-1))
 
     @property
     def mol_par(self) -> np.ndarray:

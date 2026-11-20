@@ -2,8 +2,9 @@
 
 P2 compares with an independent Jones-vector quadrature (`jones_double.py`); "P2-Mie" repeats it for
 one Mie sphere size (an extra check of the polarized Mie path). P4 needs the cases of Hu et al. (2006,
-Table 1), which are not in Project Knowledge: it is skipped, and a labelled proxy at the shipped
-CALIPSO-like fixture geometry records how far the Monte Carlo lies from Hu's Eq. 3 there.
+Table 1): since 2026-11-16 it is a reported comparison without a gate, run in M12b from appendix C §C.7
+(`[D33]`); the test stays skipped. A labelled proxy at the shipped CALIPSO-like fixture geometry is kept as
+a frozen-band regression of how far the Monte Carlo lies from Hu's Eq. 3 there. P5 is in `test_mc_p5.py`.
 """
 import os
 from functools import lru_cache
@@ -16,7 +17,7 @@ from jones_double import double_scatter, tabulated_amplitude
 from lidar_ms import Instrument, McConfig, OpticalProfile, PhaseTables, RangeGrid, simulate
 from lidar_ms.mc import fixtures as fx
 from lidar_ms.mc.driver import run_profile
-from mc_cases import HALO, consistent_beta, mc_config, phase
+from mc_cases import HALO, assert_family, consistent_beta, mc_config, phase
 from msref import load_input
 
 pytestmark = pytest.mark.slow
@@ -139,17 +140,11 @@ def test_p3_rotated_polarization(which):
         m = d.mean(axis=0)
         se = d.std(axis=0, ddof=1) / np.sqrt(nb)
         floor = 1e-12 * scale.sum(axis=axes).sum(axis=-1, keepdims=True)   # order 1: identical up to rounding
-        lim = family_limit(m.size, nb) * se + floor
-        assert np.all(np.abs(m) <= lim), (axes, np.max(np.abs(m) / lim))
+        tot = d.sum(axis=1)                                  # per batch and pol, summed over the family
+        assert_family(m, se, nb, floor=floor, label=f"P3 {which} {axes}")
+        for k in range(tot.shape[-1]):
+            assert abs(tot[:, k].mean()) <= 3 * tot[:, k].std(ddof=1) / np.sqrt(nb) + floor.sum(), (axes, k)
     assert runs[0]["beta"][..., 1].sum() > 0
-
-
-def family_limit(n_tests, n_batches):
-    """Multiplier on the batch SE with the same family-wise false-alarm rate (0.27 %) as one 3-SE test,
-    for n_tests comparisons (Bonferroni, Student t with n_batches - 1 dof)."""
-    from scipy.stats import norm, t
-    p = 2 * norm.sf(3.0) / n_tests
-    return t.isf(p / 2, n_batches - 1)
 
 
 # --- P4 ----------------------------------------------------------------------------------------------
@@ -158,8 +153,8 @@ def hu_eq3(d):
     return 0.999 - 3.906 * d + 6.263 * d ** 2 - 3.554 * d ** 3
 
 
-@pytest.mark.skip(reason="P4 needs the cases of Hu et al. (2006, Table 1), not in Project Knowledge; "
-                         "recorded in docs/findings_for_pk.md (2026-11-12)")
+@pytest.mark.skip(reason="P4 is a reported comparison without a gate since 2026-11-16 [D33]; it runs in M12b "
+                         "from the cases of appendix C §C.7")
 def test_p4_hu_table1():
     pass
 
@@ -195,10 +190,3 @@ def test_p4_proxy_offset_recorded():
     deep = dacc >= 0.1
     assert deep.sum() >= 40
     assert np.all((rel[deep] > -0.10) & (rel[deep] < -0.04)), rel[deep]
-
-
-@pytest.mark.xfail(strict=True, reason="P4 proxy (not P4): at the CALIPSO-like fixture geometry A_s lies 4-8 % below "
-                                       "Hu's Eq. 3 (8 um droplets, 20 km-1); docs/findings_for_pk.md (2026-11-12)")
-def test_p4_proxy_within_two_percent():
-    rel, _ = _p4_proxy()
-    assert np.max(np.abs(rel)) <= 0.02, rel

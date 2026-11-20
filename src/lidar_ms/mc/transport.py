@@ -2,7 +2,8 @@
 importance sampling (DDIS), Russian roulette (appendix C §C.2.7; Buras & Mayer 2011, Eqs. 5, 6, 10).
 
 Packets are a structure of arrays (a dict): x, u, e (3, n); W, L (n,); order (n,) int; S (4, n) in
-polarized mode, None in scalar mode. Pure functions of arrays; the random generator is passed in.
+polarized mode, None in scalar mode; nl (T, n) int, the number of large-angle events so far, one row per
+threshold of the wide-angle tally (§C.2.7 rule 5). Pure functions of arrays; the random generator is passed in.
 """
 import numpy as np
 
@@ -13,9 +14,10 @@ HORIZONTAL = 1e-9            # |u_z| below this: path from tau / alpha (§C.2.7)
 ROULETTE_SURVIVAL = 0.1
 
 
-def launch(n, rho_tr, rng, polarized=False, pol_angle=0.0):
+def launch(n, rho_tr, rng, polarized=False, pol_angle=0.0, n_thresholds=0):
     """n packets at the origin. u ~ (theta_x, theta_y, 1), theta_x, theta_y ~ N(0, rho_tr^2 / 2);
-    e = x-hat projected perpendicular to u; S = (1, cos 2chi, sin 2chi, 0) with chi = pol_angle."""
+    e = x-hat projected perpendicular to u; S = (1, cos 2chi, sin 2chi, 0) with chi = pol_angle;
+    nl = 0 for each of n_thresholds large-angle thresholds."""
     th = rng.normal(0.0, rho_tr / np.sqrt(2.0), (2, n))
     u = geo.normalize(np.stack([th[0], th[1], np.ones(n)]))
     e = geo.perpendicular_axis(np.array([1.0, 0.0, 0.0]), u)
@@ -25,7 +27,8 @@ def launch(n, rho_tr, rng, polarized=False, pol_angle=0.0):
         S[0] = 1.0
         S[1] = np.cos(2 * pol_angle)
         S[2] = np.sin(2 * pol_angle)
-    return dict(x=np.zeros((3, n)), u=u, e=e, S=S, W=np.ones(n), L=np.zeros(n), order=np.zeros(n, np.int64))
+    return dict(x=np.zeros((3, n)), u=u, e=e, S=S, W=np.ones(n), L=np.zeros(n), order=np.zeros(n, np.int64),
+                nl=np.zeros((int(n_thresholds), n), np.int64))
 
 
 def compact(p, keep):
@@ -82,8 +85,12 @@ def apply_matrix(P, S):
                      P33 * S[2] + P34 * S[3], -P34 * S[2] + P44 * S[3]])
 
 
-def redirect(p, med, tabs, layer, d, epsilon, rng, polarized=False):
+def redirect(p, med, tabs, layer, d, epsilon, rng, polarized=False, thresholds=None):
     """Implicit capture and new direction with DDIS (§C.2.7). Returns (packets, w).
+
+    thresholds : (T,) scattering angles [rad], optional. Row t of the packet counter nl is raised by one
+    where the realised scattering angle exceeds thresholds[t] (rule 5; the angle is geometric, so the
+    DDIS branch counts like the other).
 
     With probability epsilon the direction is drawn from p_ddis about the detector direction d;
     otherwise class j ~ alpha_j omega_j and theta ~ P11_j about u. In both branches
@@ -122,13 +129,19 @@ def redirect(p, med, tabs, layer, d, epsilon, rng, polarized=False):
     else:
         w = np.ones(n)
     W = W * w
+    nl = p.get("nl")
+    if thresholds is not None and nl is not None and len(thresholds):
+        nl = nl + (th[None, :] > np.asarray(thresholds, float)[:, None])
     S = p["S"]
     if polarized:
         S = apply_matrix(Pm, geo.rotate_stokes(S, c2, s2)) / p_mix
         s_i = S[0]
         W = W * np.maximum(s_i, 0.0)                         # S_I = 0: fully blocked (e.g. Rayleigh at 90 deg)
         S = np.where(s_i > 0, S / np.where(s_i > 0, s_i, 1.0), np.array([1.0, 0.0, 0.0, 0.0])[:, None])
-    return dict(p, u=v, e=l_out, W=W, S=S), w
+    out = dict(p, u=v, e=l_out, W=W, S=S)
+    if nl is not None:
+        out["nl"] = nl
+    return out, w
 
 
 def roulette(p, w_min, rng):

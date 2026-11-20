@@ -17,7 +17,7 @@ from .. import grid
 from ..schema import Instrument, McConfig, PhaseTables
 from . import tables as tb
 from . import transport as tr
-from .estimator import N_ORDERS, local_estimate, tally
+from .estimator import N_EVENT_CLASSES, N_ORDERS, event_class, local_estimate, tally, tally_events
 
 BETA_TABLE_TOL = 1e-3          # relative mismatch of beta and alpha omega P11(pi) / 4 pi that warns
 
@@ -36,14 +36,18 @@ def build_tables(phase: PhaseTables, types_used) -> Tables:
     return Tables(phase.theta, P, tb.inverse_cdf(phase.theta, phase.P11), env, env_icdf)
 
 
-def run_chunk(n, med, tabs, inst, mc: McConfig, rng, acc, peak, pol_angle=0.0, record=None):
+def run_chunk(n, med, tabs, inst, mc: McConfig, rng, acc, peak, pol_angle=0.0, record=None, events=None,
+              thresholds=()):
     """Transport n packets to extinction, adding their local estimates to acc (N, J, 3, 2) and peak (N,).
 
+    events : (N, J, T, 3, 2), optional; receives the contributions by large-angle-event class (0, 1, >= 2)
+    for each of the T angles in `thresholds` (§C.2.7 rule 5).
     `record`, if a list, receives one dict per generation (order, bin, r_app, dist, layer, contribution
-    total): a test hook, off in production.
+    total, event class): a test hook, off in production.
     """
     pol = mc.polarized
-    p = tr.launch(n, inst.rho_tr, rng, polarized=pol, pol_angle=pol_angle)
+    thresholds = np.asarray(thresholds, float)
+    p = tr.launch(n, inst.rho_tr, rng, polarized=pol, pol_angle=pol_angle, n_thresholds=thresholds.size)
     while p["W"].size:
         p = tr.move(p, med, rng)
         if not p["W"].size:
@@ -55,30 +59,36 @@ def run_chunk(n, med, tabs, inst, mc: McConfig, rng, acc, peak, pol_angle=0.0, r
             layer = layer[alive]
             if not p["W"].size:
                 break
-        d, bin_, co, cross, r_app, dist = local_estimate(p, med, tabs, layer, inst.rho_fov, inst.receiver,
-                                                         polarized=pol, pol_angle=pol_angle)
+        d, bin_, co, cross, r_app, dist, th_d = local_estimate(p, med, tabs, layer, inst.rho_fov, inst.receiver,
+                                                               polarized=pol, pol_angle=pol_angle)
         tally(acc, peak, bin_, p["order"], co, cross)
+        cls = event_class(p["nl"], th_d, thresholds) if thresholds.size else None
+        if events is not None and cls is not None:
+            tally_events(events, bin_, cls, co, cross)
         if record is not None:
             record.append(dict(order=p["order"].copy(), bin=bin_, r_app=r_app, dist=dist, layer=layer,
-                               total=co.sum(axis=0) + (0 if cross is None else cross.sum(axis=0))))
-        p, _ = tr.redirect(p, med, tabs, layer, d, mc.epsilon_ddis, rng, polarized=pol)
+                               total=co.sum(axis=0) + (0 if cross is None else cross.sum(axis=0)),
+                               event_class=cls))
+        p, _ = tr.redirect(p, med, tabs, layer, d, mc.epsilon_ddis, rng, polarized=pol, thresholds=thresholds)
         p = tr.roulette(p, mc.w_roulette, rng)
         p = tr.compact(p, (p["order"] < mc.max_order) & (p["W"] > 0))
 
 
 def run_batch(args):
-    """One batch: (n_photons, seed sequence, med, tabs, inst, mc, pol_angle) -> (acc, peak)."""
-    n, seed, med, tabs, inst, mc, pol_angle = args
+    """One batch: (n_photons, seed sequence, med, tabs, inst, mc, pol_angle, thresholds) -> (acc, peak, events)."""
+    n, seed, med, tabs, inst, mc, pol_angle, thresholds = args
     rng = np.random.Generator(np.random.PCG64(seed))
     N, J = med.sigma.shape[0] - 1, med.sigma.shape[1]
     acc = np.zeros((N, J, N_ORDERS, 2))
     peak = np.zeros(N)
+    events = np.zeros((N, J, len(thresholds), N_EVENT_CLASSES, 2))
     done = 0
     while done < n:
         m = min(mc.chunk, n - done)
-        run_chunk(m, med, tabs, inst, mc, rng, acc, peak, pol_angle=pol_angle)
+        run_chunk(m, med, tabs, inst, mc, rng, acc, peak, pol_angle=pol_angle, events=events,
+                  thresholds=thresholds)
         done += m
-    return acc, peak
+    return acc, peak, events
 
 
 def batch_sizes(n_photons, n_batches):
@@ -104,6 +114,10 @@ def run_profile(r, alpha, omega, a_eq, kinds, phase: PhaseTables, instrument: In
       batches : (n_batches, N, J, 3, 2) the same per batch
       se : (N, J, 3, 2) batch-mean standard errors
       spike : (N,) largest single contribution / bin total
+      thresholds : (2,) large-angle thresholds: theta_max and McConfig.theta_wide_check
+      events : (N, J, 2, 3, 2) apparent backscatter by threshold, large-angle-event class (0, 1, >= 2)
+          and polarization (§C.2.7 rule 5)
+      events_batches : (n_batches, N, J, 2, 3, 2) the same per batch
     """
     r = np.asarray(r, dtype=float)
     N, J = alpha.shape
@@ -124,22 +138,25 @@ def run_profile(r, alpha, omega, a_eq, kinds, phase: PhaseTables, instrument: In
     tabs = build_tables(phase, used if used.size else phase.type_index.ravel())
     seeds = np.random.SeedSequence(mc.seed).spawn(mc.n_batches)
     sizes = batch_sizes(mc.n_photons, mc.n_batches)
-    args = [(n, s, med, tabs, instrument, mc, pol_angle) for n, s in zip(sizes, seeds)]
+    thresholds = np.array([theta_max, mc.theta_wide_check], float)
+    args = [(n, s, med, tabs, instrument, mc, pol_angle, thresholds) for n, s in zip(sizes, seeds)]
     if mc.workers > 1:
         with ProcessPoolExecutor(max_workers=mc.workers) as ex:
             res = list(ex.map(run_batch, args))
     else:
         res = [run_batch(a) for a in args]
     scale = instrument.kappa / dr[:, None, None, None]
-    batches = np.stack([acc * scale / n for (acc, _), n in zip(res, sizes)])
+    batches = np.stack([acc * scale / n for (acc, _, _), n in zip(res, sizes)])
+    ev_batches = np.stack([ev * scale[..., None] / n for (_, _, ev), n in zip(res, sizes)])
     w = np.asarray(sizes, float) / np.sum(sizes)
     beta = np.tensordot(w, batches, axes=1)
     se = batches.std(axis=0, ddof=1) / np.sqrt(len(sizes))
-    total = sum(acc.sum(axis=(1, 2, 3)) for acc, _ in res)
-    peak = np.max([pk for _, pk in res], axis=0)
+    total = sum(acc.sum(axis=(1, 2, 3)) for acc, _, _ in res)
+    peak = np.max([pk for _, pk, _ in res], axis=0)
     with np.errstate(divide="ignore", invalid="ignore"):
         spike = np.where(total > 0, peak / total, 0.0)
-    return dict(beta=beta, batches=batches, se=se, spike=spike)
+    return dict(beta=beta, batches=batches, se=se, spike=spike, thresholds=thresholds,
+                events=np.tensordot(w, ev_batches, axes=1), events_batches=ev_batches)
 
 
 def simulate_mc(r, optics, instrument, config, phase):
@@ -161,6 +178,7 @@ def simulate_mc(r, optics, instrument, config, phase):
     se = np.stack([np.std(o["batches"].sum(axis=3), axis=0, ddof=1) / np.sqrt(mc.n_batches) for o in outs],
                   axis=-1)                                        # (N, J, 2, P)
     spike = np.stack([o["spike"] for o in outs], axis=-1)        # (N, P)
+    wide = np.stack([o["events"][:, :, 0, 2:].sum(axis=(2, 3)) for o in outs], axis=-1)   # (N, J, P) at theta_max
     return dict(beta_par=beta[:, :, :, 0].sum(axis=2), beta_perp=beta[:, :, :, 1].sum(axis=2),
-                beta_ss=beta[:, :, 0].sum(axis=2), beta_order=beta.sum(axis=3),
+                beta_ss=beta[:, :, 0].sum(axis=2), beta_order=beta.sum(axis=3), beta_wide=wide,
                 stderr_par=se[:, :, 0], stderr_perp=se[:, :, 1], spike=spike)

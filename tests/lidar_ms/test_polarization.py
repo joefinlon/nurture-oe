@@ -143,32 +143,50 @@ def test_k4_rayleigh_table():
 
 
 # --- K5 ----------------------------------------------------------------------------------------------
-def _k5_first_liquid_bin():
-    """delta_liq in the first liquid bin of `halo_ice_over_liquid` under C2 (Mie droplet table) and C1."""
+K5_DEPTHS = (7.5, 22.5, 37.5, 52.5)                         # m below liquid top: the first four liquid bins
+K5_FROZEN = (0.067, 0.19, 0.29, 0.36)                       # C2 under ice, appendix C §C.4.3 (2026-11-16)
+
+
+def k5_profiles(with_ice=True):
+    """delta_liq per liquid bin of `halo_ice_over_liquid` under C2 (Mie droplet table) and C1, with the ice
+    layer present or removed (K5b). Returns (depth below liquid top [m], {"c2": ..., "c1": ...})."""
     import mie_fixture as mf
     c, opt = ice_over_liquid(0.4)
+    if not with_ice:
+        a = np.array(opt.alpha)
+        a[..., 2] = 0.0
+        b = np.array(opt.beta)
+        b[..., 2] = 0.0
+        opt = opt.replace(alpha=a, beta=b)
     liq = np.flatnonzero(opt.alpha[0, :, 0] > 0)
     drop = mf.near_backscatter_table(mf.droplet_optics(a_eq=float(opt.a_eq[0, liq[0], 0])))
     out = {}
     for name, closure, near in (("c2", "near_backscatter", {"droplet": drop, "isotropic": ice_table(0.4)}),
                                 ("c1", "hu", None)):
         o = simulate(c.grid, c.instrument, opt, SolverConfig(solver="pvc", closure=closure), near=near)
-        out[name] = o.beta_perp[0, liq[0], 0] / o.beta_par[0, liq[0], 0]
-    return out
+        out[name] = o.beta_perp[0, liq, 0] / o.beta_par[0, liq, 0]
+    dr = c.grid.dr[0, liq]
+    return np.cumsum(dr) - 0.5 * dr, out
 
 
-@pytest.mark.xfail(strict=True, reason="K5 prediction not met: delta_liq(C2) = 0.067 vs C1 0.327 in the first "
-                                       "liquid bin (ratio 0.20); recorded in docs/findings_for_pk.md (2026-11-12)")
-def test_k5_c2_under_ice():
-    d = _k5_first_liquid_bin()
-    assert d["c2"] < 0.1 * d["c1"], d
+def test_k5_c2_under_ice_frozen():
+    """K5 (redefined 2026-11-16): regression on the frozen C2 values under ice, 0.005 abs."""
+    depth, d = k5_profiles()
+    np.testing.assert_allclose(depth[:4], K5_DEPTHS)
+    np.testing.assert_allclose(d["c2"][:4], K5_FROZEN, atol=0.005)
+    assert d["c1"][0] == pytest.approx(0.3265, abs=1e-3)       # the C1 value it was compared with
 
 
-def test_k5_values_frozen():
-    """The K5 outcome recorded in docs/findings_for_pk.md, so that a change is noticed."""
-    d = _k5_first_liquid_bin()
-    assert d["c1"] == pytest.approx(0.3265, abs=1e-3)
-    assert d["c2"] == pytest.approx(0.0669, abs=1e-3)
+def test_k5b_ice_induced_increment_reported():
+    """K5b (reported, no tolerance): C2 under ice minus C2 on the same liquid alone, at the same depths.
+    The values are printed (pytest -s) and tabulated by `scripts/lidar_ms_validation.py kickoff`."""
+    depth, ice = k5_profiles(with_ice=True)
+    _, alone = k5_profiles(with_ice=False)
+    inc = ice["c2"] - alone["c2"]
+    assert np.all(np.isfinite(inc))
+    print("\nK5b: depth [m], C2 under ice, C2 liquid alone, increment")
+    for row in zip(depth[:6], ice["c2"][:6], alone["c2"][:6], inc[:6]):
+        print("  %6.1f  %.4f  %.4f  %+.4f" % row)
 
 
 # --- K6 ----------------------------------------------------------------------------------------------

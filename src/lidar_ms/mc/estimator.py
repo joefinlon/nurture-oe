@@ -7,6 +7,10 @@ At every collision, before redirection, each class j contributes
 
 tallied in the range bin containing r_app, by class, scattering order (1, 2, >= 3) and polarization
 (co: (I + Q)/2, cross: (I - Q)/2 with Q referred to the analyzer). Scalar mode tallies I as co-polarized.
+
+Large-angle-event classes (§C.2.7 rule 5): a contribution's path has nl large-angle events before the
+collision plus one if the scattering towards the receiver (angle Theta_d) is large. Classes 0, 1 and
+>= 2 are tallied per threshold; class 1 is what `pvc` models, class >= 2 is the wide-angle part.
 """
 import numpy as np
 
@@ -15,6 +19,7 @@ from . import tables as tb
 from .transport import apply_matrix
 
 N_ORDERS = 3
+N_EVENT_CLASSES = 3          # 0, 1, >= 2 large-angle events
 
 
 def detector_direction(x):
@@ -53,6 +58,7 @@ def local_estimate(p, med, tabs, layer, rho_fov, receiver, polarized=False, pol_
     bin_ : (n,) int  range bin of r_app (-1 or N where outside the grid)
     co, cross : (J, n) contributions (cross is None in scalar mode)
     r_app, dist : (n,)
+    theta_d : (n,) scattering angle towards the receiver
     """
     x, u, e = p["x"], p["u"], p["e"]
     d, dist = detector_direction(x)
@@ -83,7 +89,30 @@ def local_estimate(p, med, tabs, layer, rho_fov, receiver, polarized=False, pol_
             cross[j] = base * sj * 0.5 * (out[0] - q)
         else:
             co[j] = base * sj * tb.lookup(tabs.P[0], med.types[layer, j], i, f)
-    return d, bin_, co, cross, r_app, dist
+    return d, bin_, co, cross, r_app, dist, th
+
+
+def event_class(nl, theta_d, thresholds):
+    """Large-angle-event class (T, n), clipped to 0, 1, 2 (>= 2), from the counters nl (T, n) and the
+    angle towards the receiver."""
+    n = nl + (theta_d[None, :] > np.asarray(thresholds, float)[:, None])
+    return np.minimum(n, N_EVENT_CLASSES - 1)
+
+
+def tally_events(ev, bin_, cls, co, cross):
+    """Add contributions to ev (N, J, T, 3, 2) by threshold t and event class cls (T, n)."""
+    N, J, T = ev.shape[:3]
+    ok = (bin_ >= 0) & (bin_ < N)
+    if not ok.any():
+        return
+    k = bin_[ok]
+    flat = ev.reshape(-1)
+    base = (k * J)[None, :] + np.arange(J)[:, None]          # (J, m)
+    for t in range(T):
+        idx = ((base * T + t) * N_EVENT_CLASSES + cls[t, ok][None, :]) * 2
+        flat += np.bincount(idx.ravel(), weights=co[:, ok].ravel(), minlength=flat.size)
+        if cross is not None:
+            flat += np.bincount((idx + 1).ravel(), weights=cross[:, ok].ravel(), minlength=flat.size)
 
 
 def tally(acc, peak, bin_, order, co, cross):

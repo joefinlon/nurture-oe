@@ -1,6 +1,7 @@
-"""Solver `mc`, scalar mode: X4 (transport), X5-X9 (appendix C §C.4.3, milestone M10).
+"""Solver `mc`, scalar mode: X4 (transport), X5-X10 (appendix C §C.4.3, milestones M10 and M12a).
 
-Monte Carlo tests carry @pytest.mark.slow. Seeds are fixed (McConfig.seed = 0 unless stated).
+Monte Carlo tests carry @pytest.mark.slow. Seeds are fixed (McConfig.seed = 0 unless stated). Tests that
+compare many bins use the family-wise rule of §C.2.7 (rule 3, `mc_cases.assert_family`).
 """
 import os
 
@@ -14,7 +15,7 @@ from lidar_ms.mc import driver as dv
 from lidar_ms.mc import fixtures as fx
 from lidar_ms.mc import tables as tb
 from lidar_ms.mc import transport as tr
-from mc_cases import HALO, consistent_beta, lobe_case, mc_config, phase, tau_mid
+from mc_cases import HALO, assert_family, consistent_beta, lobe_case, mc_config, phase, tau_mid
 from test_mc_tables import _layered, _optical_path
 from test_pvc import _a5_integral, case
 
@@ -65,11 +66,14 @@ def test_x5_order1_equals_single_scattering():
     o1 = out.beta_order[0, :, :, 0].sum(-1)
     run = dv.run_profile(grid.r[0], opt.alpha[0], opt.omega[0], opt.a_eq[0], opt.kinds, ph, HALO,
                          McConfig(n_photons=400_000, chunk=50_000, polarized=False), 0.1)
-    se = run["batches"][:, :, :, 0].sum(axis=(2, 3)).std(axis=0, ddof=1) / np.sqrt(20)
+    b1 = run["batches"][:, :, :, 0].sum(axis=(2, 3))         # (batch, bin)
+    se = b1.std(axis=0, ddof=1) / np.sqrt(20)
     np.testing.assert_allclose(run["beta"][:, :, 0].sum(axis=(1, 2)), o1, rtol=1e-12)
     m = tau <= 3
-    dev = np.abs(o1 - ref.beta_ss[0].sum(-1))[m]
-    assert np.all(dev <= 3 * se[m]), np.max(dev / se[m])
+    ss = ref.beta_ss[0].sum(-1)
+    dr = grid.dr[0]
+    tot_se = (b1[:, m] * dr[m]).sum(axis=1).std(ddof=1) / np.sqrt(20)
+    assert_family((o1 - ss)[m], se[m], total=(((o1 - ss) * dr)[m].sum(), tot_se), label="X5")
     np.testing.assert_allclose(out.beta_ss[0], out.beta_order[0, :, :, 0])
 
 
@@ -104,13 +108,16 @@ def test_x7_ddis_unbiased():
     m = tau_mid(grid, opt) <= 3
     tot = [r["beta"].sum(axis=(1, 2, 3)) for r in runs]
     se = [r["batches"].sum(axis=(2, 3, 4)).std(axis=0, ddof=1) / np.sqrt(20) for r in runs]
-    dev = np.abs(tot[0] - tot[1])[m]
-    lim = 3 * np.hypot(se[0], se[1])[m]
-    assert np.all(dev <= lim), np.max(dev / lim)
+    sums = [r["batches"][:, m].sum(axis=(1, 2, 3, 4)) for r in runs]
+    total = (sums[0].mean() - sums[1].mean(), np.hypot(*[x.std(ddof=1) / np.sqrt(20) for x in sums]))
+    assert_family((tot[0] - tot[1])[m], np.hypot(se[0], se[1])[m], total=total, label="X7 per bin")
+    dev, ses = [], []
     for o in range(3):                                      # each order, summed over the tau <= 3 bins
-        tot = [r["beta"][m][:, :, o].sum() for r in runs]
-        se = [r["batches"][:, m][..., o, :].sum(axis=(1, 2, 3)).std(ddof=1) / np.sqrt(20) for r in runs]
-        assert abs(tot[0] - tot[1]) <= 3 * np.hypot(*se), (o, tot, se)
+        t_o = [r["beta"][m][:, :, o].sum() for r in runs]
+        s_o = [r["batches"][:, m][..., o, :].sum(axis=(1, 2, 3)).std(ddof=1) / np.sqrt(20) for r in runs]
+        dev.append(t_o[0] - t_o[1])
+        ses.append(np.hypot(*s_o))
+    assert_family(dev, ses, label="X7 per order")
 
 
 @pytest.mark.parametrize("eps", [0.1, 0.5])
@@ -183,6 +190,54 @@ def test_x9_wide_field_of_view():
     assert ok[m].all(), (tot / expect - 1)[m]
 
 
+# --- X10 -------------------------------------------------------------------------------------------
+def test_x10_large_angle_classes_sum_and_order1():
+    """Rule 5 of §C.2.7: classes 0, 1, >= 2 sum to the bin total at both thresholds; every order-1
+    contribution is in class 1; class 0 is negligible (turning back towards the receiver through small
+    angles alone needs dozens of lobe scatterings)."""
+    grid, inst, opt, ph, _ = lobe_case("halo_liquid_30_iso")
+    run = dv.run_profile(grid.r[0], opt.alpha[0], opt.omega[0], opt.a_eq[0], opt.kinds, ph, inst,
+                         McConfig(n_photons=200_000, chunk=50_000, polarized=False), 0.1)
+    tot = run["beta"].sum(axis=(2, 3))                      # (N, J)
+    for t in range(2):
+        np.testing.assert_allclose(run["events"][:, :, t].sum(axis=(2, 3)), tot, rtol=1e-12, atol=1e-300)
+        assert run["events"][:, :, t, 0].sum() <= 1e-6 * tot.sum()
+    np.testing.assert_allclose(run["thresholds"], [0.1, 0.3])
+    assert run["events"][:, :, 0, 2].sum() > 0               # the lobe fixture has wide-angle light
+    med = tb.build_medium(lgrid.half_levels(grid.r)[0], opt.alpha[0], opt.omega[0], ph.type_index)
+    tabs = dv.build_tables(ph, [0, 1])
+    N, J = med.sigma.shape[0] - 1, med.sigma.shape[1]
+    rec = []
+    dv.run_chunk(20_000, med, tabs, inst, McConfig(polarized=False), np.random.default_rng(3),
+                 np.zeros((N, J, 3, 2)), np.zeros(N), record=rec, events=np.zeros((N, J, 2, 3, 2)),
+                 thresholds=(0.1, 0.3))
+    order = np.concatenate([g["order"] for g in rec])
+    cls = np.concatenate([g["event_class"] for g in rec], axis=1)
+    total = np.concatenate([g["total"] for g in rec])
+    one = (order == 1) & (total > 0)
+    assert one.sum() > 1000 and np.all(cls[:, one] == 1)
+    assert np.any(cls[0, order >= 2] == 2)
+
+
+def test_x10_one_event_class_follows_a3():
+    """On the X9 fixture (A3's exact limit) the one-event class follows A3 at tau <= 1: 3 SE or 5 %."""
+    wide = Instrument(532e-9, HALO.rho_tr, 0.5)
+    grid, _, opt, ph, _ = lobe_case("halo_liquid_30_iso", instrument=wide, iso_fraction=0.02)
+    run = dv.run_profile(grid.r[0], opt.alpha[0], opt.omega[0], opt.a_eq[0], opt.kinds, ph, wide,
+                         McConfig(n_photons=1_000_000, chunk=50_000, polarized=False), 0.1)
+    al, dr = opt.alpha[0], grid.dr[0]
+    ac, an = al[:, :3].sum(-1), al[:, 3]
+    tp = (ac + 2 * an) * dr
+    T = np.exp(-np.concatenate([[0.0], np.cumsum(tp)[:-1]]))
+    expect = opt.beta[0].sum(-1) * T * (-np.expm1(-tp)) / tp
+    one = run["events"][:, :, 0, 1].sum(axis=(1, 2))
+    se = run["events_batches"][:, :, :, 0, 1].sum(axis=(2, 3)).std(axis=0, ddof=1) / np.sqrt(20)
+    m = (ac > 0) & (tau_mid(grid, opt) <= 1)
+    assert m.sum() >= 2
+    ok = (np.abs(one - expect) <= 3 * se) | (np.abs(one / expect - 1) <= 0.05)
+    assert ok[m].all(), (one / expect - 1)[m]
+
+
 # --- plumbing --------------------------------------------------------------------------------------
 def test_mc_returns_and_reproducibility():
     grid, opt, ph = hg_case(n=20, cloud=(5, 12))
@@ -194,7 +249,9 @@ def test_mc_returns_and_reproducibility():
     assert list(a.closure_used) == ["mc_scalar"] and np.all(a.beta_perp == 0)
     assert a.beta_order.shape == (1, 20, 2, 3) and a.stderr_par.shape == (1, 20, 2)
     np.testing.assert_allclose(a.beta_order.sum(-1), a.beta_par, rtol=1e-12)
-    assert np.all(np.isnan(a.ms_factor)) and np.all(a.beta_wide == 0)
+    assert np.all(np.isnan(a.ms_factor)) and np.all(a.beta_wide >= 0)
+    assert np.all(np.isnan(a.delta_volume)) and np.all(np.isnan(a.delta_particulate))   # scalar: no delta
+    assert a.meta["mc_large_angle_thresholds"] == [0.1, 0.3]
     with pytest.raises(ValueError, match="PhaseTables"):
         simulate(grid, HALO, opt, cfg)
     th = fx.angle_grid(5e-3)

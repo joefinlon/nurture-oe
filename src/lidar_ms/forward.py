@@ -274,8 +274,11 @@ def simulate_mc(r, instrument, optics, config, phase, P) -> Returns:
     beta_par/beta_perp are co-/cross-polarized tallies (scalar mode: all of I in beta_par, beta_perp = 0,
     closure_used "mc_scalar"); beta_ss is the order-1 tally; beta_order holds orders 1, 2, >= 3;
     stderr_* are batch-mean standard errors; ms_factor and gamma2 are NaN (no PVC moments);
-    beta_wide is zero (the Monte Carlo does not separate wide-angle light). meta carries the largest
-    single-contribution fraction of any bin with one-way tau <= 3 (spike diagnostic).
+    beta_wide is the large-angle-event class >= 2 at config.theta_max (§C.2.7 rule 5), so that
+    small_angle_ms is the one-event class that `pvc` models; the classes at McConfig.theta_wide_check
+    come from `lidar_ms.mc.driver.run_profile`. meta carries the largest single-contribution fraction of
+    any bin with one-way tau <= 3 (spike diagnostic) and the two large-angle thresholds. The derived
+    delta properties of `Returns` are NaN in scalar mode.
     """
     from .mc.driver import simulate_mc as _run
     out = _run(r, optics, instrument, config, phase)
@@ -289,11 +292,12 @@ def simulate_mc(r, instrument, optics, config, phase, P) -> Returns:
     spike = np.where(tau_mid <= 3.0, out["spike"], 0.0)
     nan = np.full((N + 1, P), np.nan)
     res = dict(beta_par=out["beta_par"], beta_perp=out["beta_perp"], beta_ss=out["beta_ss"],
-               beta_wide=np.zeros_like(out["beta_par"]), ms_factor=nan, gamma2=nan.copy(),
+               beta_wide=out["beta_wide"], ms_factor=nan, gamma2=nan.copy(),
                a_s=accumulated_ss_fraction(total, out["beta_ss"], dr, optics.kinds), flags=flags,
                closure_used=np.array(["mc" if config.mc.polarized else "mc_scalar"] * P, dtype=object))
     ret = assemble(res, P, r, optics, instrument, config)
-    meta = dict(ret.meta, mc_spike_max=float(spike.max()) if spike.size else 0.0)
+    meta = dict(ret.meta, mc_spike_max=float(spike.max()) if spike.size else 0.0,
+                mc_large_angle_thresholds=[float(config.theta_max), float(config.mc.theta_wide_check)])
     return replace(ret, meta=meta, beta_order=from_bin_major(out["beta_order"], P),
                    stderr_par=from_bin_major(out["stderr_par"], P), stderr_perp=from_bin_major(out["stderr_perp"], P))
 

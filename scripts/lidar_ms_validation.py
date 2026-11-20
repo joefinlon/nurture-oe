@@ -461,11 +461,16 @@ def _tables_md(beta, delta, cases, blk):
             p(f"| {case} | {nat:.2f} | " + " | ".join("—" if not np.isfinite(v) else f"{v:.2f}" for v in vals.values())
               + f" | {best[0]} (Dep4/Dep10 only) |")
         p()
-        p("Molecular class in cloud: " + _stat(B[B.converged & (B.kind == "molecular")]["bias_c2_pct"]) + ". Not a "
-          "bias of `pvc`: `mc` tallies a contribution under the class of its *last* scatterer (§C.2.7, P_j(Θ_d) at "
-          "the final collision), `pvc` under the backscattering class, so air-backscattered light forward-scattered "
-          "by droplets on the way back counts as liquid in `mc`. The liquid class is barely affected (air β is "
-          "≈ 0.2 % of liquid β); the per-class split of the layered and mixed sets is affected (use the `total` rows there).")
+        mol = B[B.converged & (B.kind == "molecular")]
+        p("Per-class values of `mc` use the backscatter-class split (class of the last large-angle event, the "
+          "split `pvc` makes; McConfig.backscatter_class) in the sets run with it (layered, mixed), and the "
+          "last-collision split of §C.2.7 elsewhere (column `split`). With the last-collision split, air-"
+          "backscattered light forward-scattered by droplets on the way back counts as liquid, so the air class "
+          "in cloud is not comparable there; the liquid and ice classes are affected by ≤ 0.2 % (air β is that "
+          "small a fraction of particulate β).")
+        p()
+        for sp, g in mol.groupby("split"):
+            p(f"- Molecular class in cloud, {sp} split: " + _stat(g["bias_c2_pct"]))
         p()
         if "range_top_m" in C:
             L = Bc[Bc.kind == "liquid"].merge(C[["case", "alpha_km", "a_um", "range_top_m"]], on="case")
@@ -488,8 +493,8 @@ def _tables_md(beta, delta, cases, blk):
         Dc = D[D.converged]
         p("## δ: absolute bias of C1 and C2 against `mc` (per bin; flagged above 0.01)")
         p()
-        p("| set | kind | bins | C1 mean | C1 max \|·\| | C1 > 0.01 | C2 mean | C2 max \|·\| | C2 > 0.01 | "
-          "C2 − one-event mean | max \|·\| |")
+        p(r"| set | kind | bins | C1 mean | C1 max \|·\| | C1 > 0.01 | C2 mean | C2 max \|·\| | C2 > 0.01 | "
+          r"C2 − one-event mean | max \|·\| |")
         p("|---|---|---|---|---|---|---|---|---|---|---|")
         for (st, kind), g in Dc.groupby(["set", "kind"]):
             for lab, gg in (("first", g[g.first_bin]), ("deeper", g[~g.first_bin])):

@@ -3,7 +3,10 @@ importance sampling (DDIS), Russian roulette (appendix C §C.2.7; Buras & Mayer 
 
 Packets are a structure of arrays (a dict): x, u, e (3, n); W, L (n,); order (n,) int; S (4, n) in
 polarized mode, None in scalar mode; nl (T, n) int, the number of large-angle events so far, one row per
-threshold of the wide-angle tally (§C.2.7 rule 5). Pure functions of arrays; the random generator is passed in.
+threshold of the wide-angle tally (§C.2.7 rule 5); optionally Sb (J, K, n), the packet's Stokes vector
+(K = 4; scalar mode: K = 1, the intensity share) split by the class of its last large-angle event, so that
+sum_j Sb[j] = S (backscatter-class tally, McConfig.backscatter_class). Pure functions of arrays; the random
+generator is passed in.
 """
 import numpy as np
 
@@ -14,10 +17,11 @@ HORIZONTAL = 1e-9            # |u_z| below this: path from tau / alpha (§C.2.7)
 ROULETTE_SURVIVAL = 0.1
 
 
-def launch(n, rho_tr, rng, polarized=False, pol_angle=0.0, n_thresholds=0):
+def launch(n, rho_tr, rng, polarized=False, pol_angle=0.0, n_thresholds=0, n_classes=0):
     """n packets at the origin. u ~ (theta_x, theta_y, 1), theta_x, theta_y ~ N(0, rho_tr^2 / 2);
     e = x-hat projected perpendicular to u; S = (1, cos 2chi, sin 2chi, 0) with chi = pol_angle;
-    nl = 0 for each of n_thresholds large-angle thresholds."""
+    nl = 0 for each of n_thresholds large-angle thresholds; with n_classes > 0, Sb = 0 (J, K, n) (undefined
+    until the first large-angle event, and not used before it)."""
     th = rng.normal(0.0, rho_tr / np.sqrt(2.0), (2, n))
     u = geo.normalize(np.stack([th[0], th[1], np.ones(n)]))
     e = geo.perpendicular_axis(np.array([1.0, 0.0, 0.0]), u)
@@ -27,8 +31,11 @@ def launch(n, rho_tr, rng, polarized=False, pol_angle=0.0, n_thresholds=0):
         S[0] = 1.0
         S[1] = np.cos(2 * pol_angle)
         S[2] = np.sin(2 * pol_angle)
-    return dict(x=np.zeros((3, n)), u=u, e=e, S=S, W=np.ones(n), L=np.zeros(n), order=np.zeros(n, np.int64),
-                nl=np.zeros((int(n_thresholds), n), np.int64))
+    p = dict(x=np.zeros((3, n)), u=u, e=e, S=S, W=np.ones(n), L=np.zeros(n), order=np.zeros(n, np.int64),
+             nl=np.zeros((int(n_thresholds), n), np.int64))
+    if n_classes:
+        p["Sb"] = np.zeros((int(n_classes), 4 if polarized else 1, n))
+    return p
 
 
 def compact(p, keep):
@@ -92,6 +99,12 @@ def redirect(p, med, tabs, layer, d, epsilon, rng, polarized=False, thresholds=N
     where the realised scattering angle exceeds thresholds[t] (rule 5; the angle is geometric, so the
     DDIS branch counts like the other).
 
+    If the packets carry Sb (backscatter-class split), then where the angle exceeds thresholds[0] the split
+    is reset to the classes' parts of the mixture, Sb[j] = (sigma_j / sigma) P_j L S / p_mix, and elsewhere
+    every Sb[j] goes through the same linear map as S (P_mix L / p_mix); both are then divided by S_I like
+    S. Hence sum_j Sb[j] = S after the first large-angle event. Scalar mode: Sb[j] is the intensity share
+    sigma_j P11_j / (sigma p_mix), unchanged by later events. No random numbers are drawn.
+
     With probability epsilon the direction is drawn from p_ddis about the detector direction d;
     otherwise class j ~ alpha_j omega_j and theta ~ P11_j about u. In both branches
     w = p_mix(mu) / ((1 - eps) p_mix(mu) + eps p_ddis(mu')); in polarized mode
@@ -133,15 +146,45 @@ def redirect(p, med, tabs, layer, d, epsilon, rng, polarized=False, thresholds=N
     if thresholds is not None and nl is not None and len(thresholds):
         nl = nl + (th[None, :] > np.asarray(thresholds, float)[:, None])
     S = p["S"]
+    Sb = p.get("Sb")
+    if Sb is not None:
+        large = th > float(np.asarray(thresholds, float)[0])
     if polarized:
-        S = apply_matrix(Pm, geo.rotate_stokes(S, c2, s2)) / p_mix
+        Sr = geo.rotate_stokes(S, c2, s2)
+        S = apply_matrix(Pm, Sr) / p_mix
         s_i = S[0]
         W = W * np.maximum(s_i, 0.0)                         # S_I = 0: fully blocked (e.g. Rayleigh at 90 deg)
-        S = np.where(s_i > 0, S / np.where(s_i > 0, s_i, 1.0), np.array([1.0, 0.0, 0.0, 0.0])[:, None])
+        pos = s_i > 0
+        S = np.where(pos, S / np.where(pos, s_i, 1.0), np.array([1.0, 0.0, 0.0, 0.0])[:, None])
+        if Sb is not None:
+            Sb = np.stack([apply_matrix(Pm, geo.rotate_stokes(Sb[j], c2, s2)) / p_mix for j in range(Sb.shape[0])])
+            Sb = _reset_split(Sb, large, sig, tot, p_mix, tabs, med, layer, i, f, Sr)
+            Sb = np.where(pos, Sb / np.where(pos, s_i, 1.0), 0.0)
+    elif Sb is not None:
+        Sb = _reset_split(Sb, large, sig, tot, p_mix, tabs, med, layer, i, f, None)
     out = dict(p, u=v, e=l_out, W=W, S=S)
+    if Sb is not None:
+        out["Sb"] = Sb
     if nl is not None:
         out["nl"] = nl
     return out, w
+
+
+def _reset_split(Sb, large, sig, tot, p_mix, tabs, med, layer, i, f, Sr):
+    """Sb with the large-angle packets reset to the classes' parts of the mixture (see `redirect`)."""
+    k = np.flatnonzero(large)
+    if not k.size:
+        return Sb
+    Sb = Sb.copy()
+    lay, ii, ff = layer[k], i[k], f[k]
+    rows = tabs.P if Sr is not None else tabs.P[:1]
+    den = np.where(tot[k] > 0, tot[k], 1.0) * p_mix[k]
+    for j in range(Sb.shape[0]):
+        sj = sig[k, j]
+        Pj = tb.lookup(rows, med.types[lay, j], ii, ff)
+        part = apply_matrix(Pj, Sr[:, k]) if Sr is not None else Pj
+        Sb[j][:, k] = np.where(sj > 0, sj / den, 0.0) * part
+    return Sb
 
 
 def roulette(p, w_min, rng):

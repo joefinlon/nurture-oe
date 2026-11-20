@@ -24,18 +24,28 @@ def _batch_ratio(num_b, den_b):
 
 
 def mc_reference(s):
-    """Combined Monte Carlo reference from a summary (both epsilon runs)."""
+    """Combined Monte Carlo reference from a summary (both epsilon runs).
+
+    Per-class values (by_class, delta, delta_one) use the backscatter-class split (class of the last
+    large-angle event, the split `pvc` makes) where the summary has it, else the last-collision split of
+    §C.2.7; `split` says which. by_class_last always holds the last-collision split."""
     b = 0.5 * (s["batches_0"] + s["batches_1"])           # (B, N, J, 3, 2)
     ev = 0.5 * (s["events_0"] + s["events_1"])            # (B, N, J, T, 3, 2)
     B = b.shape[0]
-    cls_b = b.sum(axis=(3, 4))                            # (B, N, J)
-    pol_b = b.sum(axis=3)                                 # (B, N, J, 2)
+    last_b = b.sum(axis=(3, 4))
+    if "backscatter_0" in s:
+        bk = 0.5 * (s["backscatter_0"] + s["backscatter_1"])   # (B, N, J, 3 event classes, 2)
+        split = "backscatter"
+        cls_b, pol_b, one = bk.sum(axis=(3, 4)), bk.sum(axis=3), bk[:, :, :, 1]
+    else:
+        split = "last"
+        cls_b, pol_b, one = last_b, b.sum(axis=3), ev[:, :, :, 0, 1]
     tot_b = cls_b.sum(-1)
     out = dict(B=B, by_class=cls_b.mean(0), se_class=cls_b.std(0, ddof=1) / np.sqrt(B), total=tot_b.mean(0),
-               se_total=tot_b.std(0, ddof=1) / np.sqrt(B), tot_b=tot_b, cls_b=cls_b)
+               se_total=tot_b.std(0, ddof=1) / np.sqrt(B), tot_b=tot_b, cls_b=cls_b, split=split,
+               by_class_last=last_b.mean(0))
     out["delta"], out["se_delta"] = _batch_ratio(pol_b[..., 1], pol_b[..., 0])            # (N, J)
-    one = ev[:, :, :, 0, 1]                               # threshold theta_max, class "one event": (B, N, J, 2)
-    out["delta_one"], out["se_delta_one"] = _batch_ratio(one[..., 1], one[..., 0])
+    out["delta_one"], out["se_delta_one"] = _batch_ratio(one[..., 1], one[..., 0])        # one-event class
     for t, lab in ((0, "wide"), (1, "wide_0p3")):
         w_b = ev[:, :, :, t, 2].sum(axis=(2, 3))          # (B, N)
         out[lab] = w_b.mean(0)
@@ -67,7 +77,11 @@ def pvc_runs(case):
     if "ice" in o.kinds:
         out["desc_yang"] = sim(_with_descriptors(o, {"ice": "yang"}), closure="none")
         out["desc_isotropic"] = sim(_with_descriptors(o, {"ice": "isotropic"}), closure="none")
-    out["pvc_tdts"] = sim(closure="near_backscatter", solver="pvc+tdts")
+    try:
+        out["pvc_tdts"] = sim(closure="near_backscatter", solver="pvc+tdts")
+    except ValueError as e:                               # omega g < 1/2 (§C.2.2), e.g. the synthetic ice fixture
+        if "omega * g" not in str(e):
+            raise
     return out
 
 
@@ -110,7 +124,8 @@ def analyze(case, s):
                 continue
             row = dict(case=case["name"], set=meta.get("set"), bin=int(i), tau=float(tau[i]),
                        depth_m=float(depth[i, j]) if kind != "molecular" else np.nan, cls=name, kind=kind,
-                       converged=bool(conv[i]), mc=float(m), mc_se_pct=float(100 * se / m))
+                       converged=bool(conv[i]), split=mc["split"], mc=float(m), mc_se_pct=float(100 * se / m),
+                       mc_last=float(mc["by_class_last"][i, j]))
             for key, ret in pr.items():
                 if key == "c1":
                     continue
@@ -129,6 +144,7 @@ def analyze(case, s):
                 continue
             row = dict(case=case["name"], set=meta.get("set"), bin=int(i), tau=float(tau[i]),
                        depth_m=float(depth[i, j]), cls=o.names[j], kind=kind, converged=bool(conv[i]),
+                       split=mc["split"],
                        first_bin=bool(depth[i, j] < dr[i]), mc_delta=float(mc["delta"][i, j]),
                        mc_delta_se=float(mc["se_delta"][i, j]), mc_delta_one_event=float(mc["delta_one"][i, j]))
             for key in ("c1", "c2"):
@@ -144,12 +160,13 @@ def analyze(case, s):
     w3 = mc["wide_0p3"][ev].sum() / mc["total"][ev].sum()
     with np.errstate(divide="ignore", invalid="ignore"):
         wb = (mc["wide"] / mc["total"])[ev]
-        tdts = (pr["pvc_tdts"].total[0] / pr["c2"].total[0] - 1)[ev]
+        tdts = ((pr["pvc_tdts"].total[0] / pr["c2"].total[0] - 1)[ev] if "pvc_tdts" in pr
+                else np.full(int(ev.sum()), np.nan))
     case_row = dict(case=case["name"], set=meta.get("set"), status=str(s["status"]), n_eval=int(ev.sum()),
                     n_converged=int(conv.sum()), packets_per_run=float(s["n_packets"]),
                     seconds_eps025=float(s["seconds"][0]), seconds_eps05=float(s["seconds"][1]),
                     wide_share_0p1=float(w), wide_share_0p3=float(w3), wide_share_max_bin=float(np.nanmax(wb)),
-                    tdts_over_pvc_max_pct=float(100 * np.nanmax(np.abs(tdts))),
+                    tdts_over_pvc_max_pct=float(100 * np.nanmax(np.abs(tdts))) if np.isfinite(tdts).any() else np.nan,
                     unconverged_bins=";".join(str(int(i)) for i in np.flatnonzero(ev & ~conv)))
     for k in ("alpha_km", "a_um", "range_top_m", "table", "ratio"):
         if k in meta:

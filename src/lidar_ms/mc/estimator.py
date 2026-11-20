@@ -11,6 +11,14 @@ tallied in the range bin containing r_app, by class, scattering order (1, 2, >= 
 Large-angle-event classes (§C.2.7 rule 5): a contribution's path has nl large-angle events before the
 collision plus one if the scattering towards the receiver (angle Theta_d) is large. Classes 0, 1 and
 >= 2 are tallied per threshold; class 1 is what `pvc` models, class >= 2 is the wide-angle part.
+
+Backscatter class (McConfig.backscatter_class; Joe, 2026-11-20). The class index j above is the class of the
+*last* collision. `pvc` books a return under the class of its near-180 event instead, as an HSRL separates
+air from particles by the backscattering event. The second split books each contribution under the class of
+its last large-angle event (angle > theta_max): the collision class j where Theta_d itself is large or the
+packet has had no large-angle event, otherwise the classes carried in the packet's split Stokes vector Sb
+(`transport.redirect`), contribution_j' = sum_j Delta_j evaluated with Sb[j'] in place of S. Both splits
+have the same per-bin total.
 """
 import numpy as np
 
@@ -49,8 +57,11 @@ def analyzer(d, pol_angle):
     return p, geo.double_angle(c, s)
 
 
-def local_estimate(p, med, tabs, layer, rho_fov, receiver, polarized=False, pol_angle=0.0):
+def local_estimate(p, med, tabs, layer, rho_fov, receiver, polarized=False, pol_angle=0.0, split=None):
     """Contributions of the packets at their current collision.
+
+    split : dict, optional. If given and the packets carry Sb, it receives "co" and "cross" (J', n): the
+    contributions with S replaced by Sb[j'], summed over the collision classes (backscatter-class split).
 
     Returns
     -------
@@ -89,7 +100,30 @@ def local_estimate(p, med, tabs, layer, rho_fov, receiver, polarized=False, pol_
             cross[j] = base * sj * 0.5 * (out[0] - q)
         else:
             co[j] = base * sj * tb.lookup(tabs.P[0], med.types[layer, j], i, f)
+    if split is not None and "Sb" in p:
+        Sb = p["Sb"]
+        if polarized:
+            Pd = sum(sig[:, j] * tb.lookup(tabs.P, med.types[layer, j], i, f)
+                     for j in range(J) if np.any(sig[:, j] > 0))
+            bco, bcx = np.zeros((Sb.shape[0], layer.size)), np.zeros((Sb.shape[0], layer.size))
+            for jb in range(Sb.shape[0]):
+                out = geo.rotate_stokes(apply_matrix(Pd, geo.rotate_stokes(Sb[jb], c2, s2)), a2c, a2s)
+                q = out[1] if eta is None else eta[0] * out[1] + eta[1] * out[2]
+                bco[jb] = base * 0.5 * (out[0] + q)
+                bcx[jb] = base * 0.5 * (out[0] - q)
+            split["co"], split["cross"] = bco, bcx
+        else:
+            split["co"], split["cross"] = co.sum(axis=0)[None, :] * Sb[:, 0], None
     return d, bin_, co, cross, r_app, dist, th
+
+
+def backscatter_contributions(co, cross, split, nl0, theta_d, theta_max):
+    """Contributions (J, n) by backscatter class: the collision class where Theta_d > theta_max or nl0 == 0,
+    else the carried split."""
+    use = (nl0 > 0) & (theta_d <= theta_max)
+    bco = np.where(use[None, :], split["co"], co)
+    bcx = None if cross is None else np.where(use[None, :], split["cross"], cross)
+    return bco, bcx
 
 
 def event_class(nl, theta_d, thresholds):

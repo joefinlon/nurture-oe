@@ -359,6 +359,7 @@ class McConfig:
     seed: int = 0
     workers: int = 1
     theta_wide_check: float = 0.3      # second large-angle threshold of the wide-angle tally [rad] (§C.2.7 rule 5)
+    backscatter_class: bool = False    # also tally by the class of the last large-angle event (driver.run_profile)
 
     def __post_init__(self):
         if not 0 < self.theta_wide_check < np.pi:

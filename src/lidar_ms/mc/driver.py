@@ -17,7 +17,8 @@ from .. import grid
 from ..schema import Instrument, McConfig, PhaseTables
 from . import tables as tb
 from . import transport as tr
-from .estimator import N_EVENT_CLASSES, N_ORDERS, event_class, local_estimate, tally, tally_events
+from .estimator import (N_EVENT_CLASSES, N_ORDERS, backscatter_contributions, event_class, local_estimate, tally,
+                        tally_events)
 
 BETA_TABLE_TOL = 1e-3          # relative mismatch of beta and alpha omega P11(pi) / 4 pi that warns
 
@@ -37,17 +38,23 @@ def build_tables(phase: PhaseTables, types_used) -> Tables:
 
 
 def run_chunk(n, med, tabs, inst, mc: McConfig, rng, acc, peak, pol_angle=0.0, record=None, events=None,
-              thresholds=()):
+              thresholds=(), backscatter=None):
     """Transport n packets to extinction, adding their local estimates to acc (N, J, 3, 2) and peak (N,).
 
     events : (N, J, T, 3, 2), optional; receives the contributions by large-angle-event class (0, 1, >= 2)
     for each of the T angles in `thresholds` (§C.2.7 rule 5).
+    backscatter : (N, J, 1, 3, 2), optional; receives the contributions by backscatter class (the class of
+    the last large-angle event at thresholds[0]) and event class at thresholds[0]. Needs thresholds.
     `record`, if a list, receives one dict per generation (order, bin, r_app, dist, layer, contribution
     total, event class): a test hook, off in production.
     """
     pol = mc.polarized
     thresholds = np.asarray(thresholds, float)
-    p = tr.launch(n, inst.rho_tr, rng, polarized=pol, pol_angle=pol_angle, n_thresholds=thresholds.size)
+    split = {} if backscatter is not None else None
+    if split is not None and not thresholds.size:
+        raise ValueError("the backscatter-class tally needs the large-angle thresholds")
+    p = tr.launch(n, inst.rho_tr, rng, polarized=pol, pol_angle=pol_angle, n_thresholds=thresholds.size,
+                  n_classes=med.sigma.shape[1] if split is not None else 0)
     while p["W"].size:
         p = tr.move(p, med, rng)
         if not p["W"].size:
@@ -60,11 +67,14 @@ def run_chunk(n, med, tabs, inst, mc: McConfig, rng, acc, peak, pol_angle=0.0, r
             if not p["W"].size:
                 break
         d, bin_, co, cross, r_app, dist, th_d = local_estimate(p, med, tabs, layer, inst.rho_fov, inst.receiver,
-                                                               polarized=pol, pol_angle=pol_angle)
+                                                               polarized=pol, pol_angle=pol_angle, split=split)
         tally(acc, peak, bin_, p["order"], co, cross)
         cls = event_class(p["nl"], th_d, thresholds) if thresholds.size else None
         if events is not None and cls is not None:
             tally_events(events, bin_, cls, co, cross)
+        if split is not None:
+            bco, bcx = backscatter_contributions(co, cross, split, p["nl"][0], th_d, thresholds[0])
+            tally_events(backscatter, bin_, cls[:1], bco, bcx)
         if record is not None:
             record.append(dict(order=p["order"].copy(), bin=bin_, r_app=r_app, dist=dist, layer=layer,
                                total=co.sum(axis=0) + (0 if cross is None else cross.sum(axis=0)),
@@ -75,20 +85,22 @@ def run_chunk(n, med, tabs, inst, mc: McConfig, rng, acc, peak, pol_angle=0.0, r
 
 
 def run_batch(args):
-    """One batch: (n_photons, seed sequence, med, tabs, inst, mc, pol_angle, thresholds) -> (acc, peak, events)."""
+    """One batch: (n_photons, seed sequence, med, tabs, inst, mc, pol_angle, thresholds) ->
+    (acc, peak, events, backscatter); backscatter is None unless mc.backscatter_class."""
     n, seed, med, tabs, inst, mc, pol_angle, thresholds = args
     rng = np.random.Generator(np.random.PCG64(seed))
     N, J = med.sigma.shape[0] - 1, med.sigma.shape[1]
     acc = np.zeros((N, J, N_ORDERS, 2))
     peak = np.zeros(N)
     events = np.zeros((N, J, len(thresholds), N_EVENT_CLASSES, 2))
+    bk = np.zeros((N, J, 1, N_EVENT_CLASSES, 2)) if mc.backscatter_class else None
     done = 0
     while done < n:
         m = min(mc.chunk, n - done)
         run_chunk(m, med, tabs, inst, mc, rng, acc, peak, pol_angle=pol_angle, events=events,
-                  thresholds=thresholds)
+                  thresholds=thresholds, backscatter=bk)
         done += m
-    return acc, peak, events
+    return acc, peak, events, (None if bk is None else bk[:, :, 0])
 
 
 def batch_sizes(n_photons, n_batches):
@@ -120,6 +132,9 @@ def run_profile(r, alpha, omega, a_eq, kinds, phase: PhaseTables, instrument: In
       events_batches : (n_batches, N, J, 2, 3, 2) the same per batch
       peak_raw, total_raw : (N,) largest single contribution and sum of contributions (unscaled), so that
           runs with different seeds can be pooled
+      backscatter, backscatter_batches : (N, J, 3, 2) and per batch, only if mc.backscatter_class: apparent
+          backscatter by backscatter class (class of the last large-angle event at theta_max), event class
+          (0, 1, >= 2) at theta_max and polarization; summed over classes it equals beta summed over orders
     """
     r = np.asarray(r, dtype=float)
     N, J = alpha.shape
@@ -148,17 +163,21 @@ def run_profile(r, alpha, omega, a_eq, kinds, phase: PhaseTables, instrument: In
     else:
         res = [run_batch(a) for a in args]
     scale = instrument.kappa / dr[:, None, None, None]
-    batches = np.stack([acc * scale / n for (acc, _, _), n in zip(res, sizes)])
-    ev_batches = np.stack([ev * scale[..., None] / n for (_, _, ev), n in zip(res, sizes)])
+    batches = np.stack([acc * scale / n for (acc, _, _, _), n in zip(res, sizes)])
+    ev_batches = np.stack([ev * scale[..., None] / n for (_, _, ev, _), n in zip(res, sizes)])
     w = np.asarray(sizes, float) / np.sum(sizes)
     beta = np.tensordot(w, batches, axes=1)
     se = batches.std(axis=0, ddof=1) / np.sqrt(len(sizes))
-    total = sum(acc.sum(axis=(1, 2, 3)) for acc, _, _ in res)
-    peak = np.max([pk for _, pk, _ in res], axis=0)
+    total = sum(acc.sum(axis=(1, 2, 3)) for acc, _, _, _ in res)
+    peak = np.max([pk for _, pk, _, _ in res], axis=0)
     with np.errstate(divide="ignore", invalid="ignore"):
         spike = np.where(total > 0, peak / total, 0.0)
-    return dict(beta=beta, batches=batches, se=se, spike=spike, thresholds=thresholds, peak_raw=peak, total_raw=total,
-                events=np.tensordot(w, ev_batches, axes=1), events_batches=ev_batches)
+    out = dict(beta=beta, batches=batches, se=se, spike=spike, thresholds=thresholds, peak_raw=peak, total_raw=total,
+               events=np.tensordot(w, ev_batches, axes=1), events_batches=ev_batches)
+    if mc.backscatter_class:
+        bk_batches = np.stack([bk * scale / n for (_, _, _, bk), n in zip(res, sizes)])
+        out.update(backscatter=np.tensordot(w, bk_batches, axes=1), backscatter_batches=bk_batches)
+    return out
 
 
 def simulate_mc(r, optics, instrument, config, phase):

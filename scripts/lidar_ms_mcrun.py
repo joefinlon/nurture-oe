@@ -27,6 +27,7 @@ SPIKE = 0.01              # rule 1(b): no single contribution above 1 % of the b
 CAP_PACKETS = 2_000_000_000
 CAP_SECONDS = 1800.0
 KEYS = ("batches", "events_batches", "peak_raw", "total_raw", "thresholds")
+BK_SETS = ("layered", "mixed")    # sets run with the backscatter-class tally (Joe, 2026-11-20)
 
 
 def seed_of(*parts):
@@ -38,20 +39,27 @@ def level_path(case, eps, n, seed, polarized):
     return d / f"eps{eps:g}_n{n}_seed{seed}_{'pol' if polarized else 'sca'}.npz"
 
 
+def backscatter_tally(case):
+    return case["meta"].get("set") in BK_SETS
+
+
 def run_level(case, eps, n, seed, workers, polarized=True, chunk=100_000, force=False):
-    """One cached level: dict with the arrays of KEYS plus n, seconds, eps, seed."""
+    """One cached level: dict with the arrays of KEYS plus n, seconds, eps, seed (and backscatter_batches for
+    the sets of BK_SETS)."""
     f = level_path(case, eps, n, seed, polarized)
     if f.exists() and not force:
         z = np.load(f)
         return {k: z[k] for k in z.files} | dict(n=int(z["n"]), seconds=float(z["seconds"]))
     g, o = case["grid"], case["optics"]
+    bk = backscatter_tally(case)
     mc = McConfig(n_photons=int(n), chunk=chunk, epsilon_ddis=eps, workers=workers, polarized=polarized,
-                  seed=int(seed))
+                  seed=int(seed), backscatter_class=bk)
     t0 = time.perf_counter()
     run = dv.run_profile(g.r[0], o.alpha[0], o.omega[0], o.a_eq[0], o.kinds, case["phase"], case["instrument"],
                          mc, 0.1)
     dt = time.perf_counter() - t0
-    out = {k: run[k] for k in KEYS} | dict(n=int(n), seconds=dt, eps=eps, seed=int(seed), workers=workers)
+    out = {k: run[k] for k in KEYS + (("backscatter_batches",) if bk else ())} | dict(
+        n=int(n), seconds=dt, eps=eps, seed=int(seed), workers=workers)
     np.savez(f, **out)
     return out
 
@@ -66,8 +74,11 @@ def pool(levels):
     peak = np.max([lv["peak_raw"] for lv in levels], axis=0)
     with np.errstate(divide="ignore", invalid="ignore"):
         spike = np.where(total > 0, peak / total, 0.0)
-    return dict(batches=batches, events_batches=ev, spike=spike, n=int(n.sum()),
-                seconds=float(sum(lv["seconds"] for lv in levels)), thresholds=levels[0]["thresholds"])
+    out = dict(batches=batches, events_batches=ev, spike=spike, n=int(n.sum()),
+               seconds=float(sum(lv["seconds"] for lv in levels)), thresholds=levels[0]["thresholds"])
+    if all("backscatter_batches" in lv for lv in levels):
+        out["backscatter_batches"] = sum(wi * lv["backscatter_batches"] for wi, lv in zip(w, levels))
+    return out
 
 
 def stats(p, kinds):
@@ -176,5 +187,7 @@ def run_case(case, eps_pair, workers, n_start=16_000_000, log=print):
         out[f"batches_{i}"] = pooled[e]["batches"]
         out[f"events_{i}"] = pooled[e]["events_batches"]
         out[f"spike_{i}"] = pooled[e]["spike"]
+        if "backscatter_batches" in pooled[e]:
+            out[f"backscatter_{i}"] = pooled[e]["backscatter_batches"]
     np.savez(sfile, **out)
     return out

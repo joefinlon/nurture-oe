@@ -54,7 +54,8 @@ def cumulative_sphere_integral(theta, f):
     t0, t1 = theta[:-1], theta[1:]
     h = t1 - t0
     i0 = np.cos(t0) - np.cos(t1)
-    i1 = (np.sin(t1) - np.sin(t0) - h * np.cos(t1)) / h
+    with np.errstate(divide="ignore", invalid="ignore"):
+        i1 = np.where(h > 0, (np.sin(t1) - np.sin(t0) - h * np.cos(t1)) / h, 0.0)   # zero-width interval: 0
     seg = f[..., :-1] * i0 + (f[..., 1:] - f[..., :-1]) * i1
     return np.concatenate([np.zeros(f.shape[:-1] + (1,)), np.cumsum(seg, axis=-1)], axis=-1)
 
@@ -67,6 +68,8 @@ def inverse_cdf(theta, p11, n_nodes=N_NODES):
     cdf = cdf / cdf[:, -1:]
     u = np.linspace(0.0, 1.0, n_nodes)
     out = np.stack([np.interp(u, c, tf) for c in cdf])
+    if not np.isfinite(out).all():
+        raise ValueError("inverse CDF of P11 is not finite: check the phase tables for NaN or negative P11")
     return out.reshape(np.shape(p11)[:-1] + (n_nodes,))
 
 

@@ -195,3 +195,23 @@ def test_x4_free_paths_are_exponential():
         se = np.sqrt(p * (1 - p) / reach.sum())
         assert abs(p - np.exp(-c)) <= 3 * se, (c, p, np.exp(-c), se)
     np.testing.assert_allclose(t[~out], tau[~out], rtol=1e-9, atol=1e-12)
+
+
+# --- angle grids with near-coincident nodes (campaign TAMUice2016 tables, 2026-11-20) -----------------------
+def test_inverse_cdf_near_coincident_nodes():
+    """Nodes ~1e-18 rad apart (one angle computed two ways) become zero-width intervals after the table
+    refinement; the inverse CDF must stay finite and equal that of the grid without the extra node."""
+    p = fx.henyey_greenstein_p11(TH, 0.85)
+    k = 40
+    th2 = np.insert(TH, k + 1, np.nextafter(TH[k], 1.0))
+    p2 = np.insert(p, k + 1, p[k])
+    a, b = tb.inverse_cdf(TH, p), tb.inverse_cdf(th2, p2)
+    assert np.isfinite(b).all()
+    np.testing.assert_allclose(b, a, rtol=0, atol=1e-12)
+
+
+def test_inverse_cdf_rejects_non_finite():
+    p = fx.henyey_greenstein_p11(TH, 0.85)
+    p[10] = np.nan
+    with pytest.raises(ValueError, match="not finite"):
+        tb.inverse_cdf(TH, p)

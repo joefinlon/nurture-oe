@@ -103,6 +103,7 @@ N_BELOW = 2                       # molecular-only bins below the deepest cloud 
 TAU_DEPTH = 4.0                   # clouds extend to one-way optical depth >= 4 (evaluation stops at 3)
 ICE_MAX_DEPTH = 3000.0            # geometric cap on single-layer ice depth [m] (test value)
 ALPHA_MOL = 1.04e-5               # molecular extinction [m-1] at 532 nm near 9 km in `halo_liquid_30` (test value)
+ANGLE_TOL = 1e-9                  # rad; merged angle nodes closer than this are one node
 DELTA_ICE_SYNTH = 0.4             # single-scatter delta of the synthetic ice fixture (test value)
 RANGE_TOP = 9000.0                # range to the first cloud top [m] unless a case says otherwise
 
@@ -147,6 +148,14 @@ def molecular_class():
     return Cls("air", "molecular", th, fx.rayleigh(th), 0.0, None, descriptor="isotropic")
 
 
+def merge_angles(*grids, tol=ANGLE_TOL):
+    """Sorted union of angle grids [rad], dropping a node within `tol` of the node before it. Grids that
+    hold the same angle computed two ways (e.g. deg2rad of a native node and a refined node) would
+    otherwise leave intervals of ~1e-18 rad, which the table refinement of `mc` turns into zero widths."""
+    t = np.unique(np.concatenate(grids))
+    return t[np.concatenate([[True], np.diff(t) > tol])]
+
+
 def build_case(name, classes, layers, range_top=RANGE_TOP, n_bins=None, meta=None):
     """Campaign case on 15 m bins with molecular extinction everywhere.
 
@@ -166,10 +175,10 @@ def build_case(name, classes, layers, range_top=RANGE_TOP, n_bins=None, meta=Non
     for j, i0, n, al in layers:
         a[N_ABOVE + i0:N_ABOVE + i0 + n, j] += al
     a[:, -1] = ALPHA_MOL
-    theta = np.unique(np.concatenate([c.theta for c in cls]))
+    theta = merge_angles(*[c.theta for c in cls])
     # 4x nodes through the forward region: the piecewise-linear tables are unchanged, but the trapezoid check
     # of PhaseTables then agrees with the closed-form integral that the Monte Carlo samples (< 1e-3)
-    theta = np.unique(np.concatenate([tb.refine(theta[theta <= 0.35], 4), theta]))
+    theta = merge_angles(tb.refine(theta[theta <= 0.35], 4), theta)
     mats = []
     for c in cls:
         m = {k: np.interp(theta, c.theta, v) for k, v in c.mats.items()}

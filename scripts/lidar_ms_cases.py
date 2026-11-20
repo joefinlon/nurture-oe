@@ -94,3 +94,157 @@ def asm8_size(d, theta_max=0.1):
     m = th <= theta_max
     w = p11[m] * np.sin(th[m])
     return float(np.trapezoid(w * (1 - p33[m] / p11[m]), th[m]) / np.trapezoid(w, th[m]))
+
+
+# --- campaign cases ---------------------------------------------------------------------------------------
+DR = 15.0                         # bin width [m], as in the HALO `.in` fixtures
+N_ABOVE = 2                       # clear (molecular-only) bins above the first cloud top
+N_BELOW = 2                       # molecular-only bins below the deepest cloud bin
+TAU_DEPTH = 4.0                   # clouds extend to one-way optical depth >= 4 (evaluation stops at 3)
+ICE_MAX_DEPTH = 3000.0            # geometric cap on single-layer ice depth [m] (test value)
+ALPHA_MOL = 1.04e-5               # molecular extinction [m-1] at 532 nm near 9 km in `halo_liquid_30` (test value)
+DELTA_ICE_SYNTH = 0.4             # single-scatter delta of the synthetic ice fixture (test value)
+RANGE_TOP = 9000.0                # range to the first cloud top [m] unless a case says otherwise
+
+
+class Cls:
+    """One particle class of a campaign case: tables (theta, mats), near-180 table, descriptor."""
+
+    def __init__(self, name, kind, theta, mats, a_eq, near, descriptor="table"):
+        self.name, self.kind, self.theta, self.mats, self.a_eq = name, kind, theta, mats, a_eq
+        self.near, self.descriptor = near, descriptor
+
+
+def near_from_matrices(theta, mats, x_max=0.5, n=501):
+    """NearBackscatter in gamma [rad] from a phase matrix, Eq. (C.7)."""
+    x = np.linspace(0.0, x_max, n)
+    th = np.pi - x
+    f = {k: np.interp(th, theta, mats[k]) for k in ("P11", "P22", "P33")}
+    p0 = np.interp(np.pi, theta, mats["P11"])
+    return NearBackscatter("gamma", x, (2 * f["P11"] + f["P22"] - f["P33"]) / (4 * p0),
+                           (2 * f["P11"] - f["P22"] + f["P33"]) / (4 * p0))
+
+
+def droplet_class(a_um, name="droplet"):
+    d = droplets(a_um * 1e-6)
+    mats = {k: d[k] for k in ("P11", "P12", "P22", "P33", "P34", "P44")}
+    return Cls(name, "liquid", d["theta"], mats, a_um * 1e-6, mf.near_backscatter_table(d))
+
+
+def ice_synthetic_class(a_um, delta=DELTA_ICE_SYNTH, name="ice_synth"):
+    """Synthetic depolarizing ice: Gaussian forward lobe of width lambda/(pi a) holding half the scattered
+    energy, the rest isotropic, polarization elements from `fixtures.scalar_matrix` with delta_pi = delta."""
+    from lidar_ms.mc import fixtures as fx
+    lobe = HALO.wavelength / (np.pi * a_um * 1e-6)
+    th = fx.angle_grid(lobe / 20)
+    mats = fx.gaussian_lobe(th, lobe, lobe_fraction=0.5, delta_pi=delta)
+    return Cls(name, "ice", th, mats, a_um * 1e-6, near_from_matrices(th, mats))
+
+
+def molecular_class():
+    from lidar_ms.mc import fixtures as fx
+    th = np.linspace(0.0, np.pi, 1801)
+    return Cls("air", "molecular", th, fx.rayleigh(th), 0.0, None, descriptor="isotropic")
+
+
+def build_case(name, classes, layers, range_top=RANGE_TOP, n_bins=None, meta=None):
+    """Campaign case on 15 m bins with molecular extinction everywhere.
+
+    classes : list of Cls (particulate); the molecular class is appended.
+    layers : list of (class index, first cloud bin counted from the first cloud top, n bins, alpha [m-1]).
+    Returns dict(grid, optics, phase, near, tau_mid, cloud, name, instrument, meta).
+    """
+    from lidar_ms import OpticalProfile, PhaseTables, RangeGrid
+    from lidar_ms.mc import fixtures as fx
+    from lidar_ms.mc import tables as tb
+    cls = list(classes) + [molecular_class()]
+    J = len(cls)
+    last = max(i0 + n for _, i0, n, _ in layers)
+    N = n_bins or (N_ABOVE + last + N_BELOW)
+    r = range_top - N_ABOVE * DR + DR * (np.arange(N) + 0.5)
+    a = np.zeros((N, J))
+    for j, i0, n, al in layers:
+        a[N_ABOVE + i0:N_ABOVE + i0 + n, j] += al
+    a[:, -1] = ALPHA_MOL
+    theta = np.unique(np.concatenate([c.theta for c in cls]))
+    mats = []
+    for c in cls:
+        m = {k: np.interp(theta, c.theta, v) for k, v in c.mats.items()}
+        sc = 2.0 / fx.sphere_integral(theta, m["P11"])
+        mats.append({k: v * sc for k, v in m.items()})
+    ph = PhaseTables(theta=theta, type_index=np.tile(np.arange(J), (N, 1)), **fx.stack(*mats))
+    sh = (1, N, J)
+    ae = np.broadcast_to(np.array([c.a_eq for c in cls]), sh).copy()
+    g = np.broadcast_to(np.array([fx.asymmetry(theta, m["P11"]) for m in mats]), sh).copy()
+    dpi = np.array([(m["P11"][-1] - m["P22"][-1]) / (m["P11"][-1] + m["P22"][-1]) for m in mats])
+    dpi[-1] = 0.0
+    opt = OpticalProfile(kinds=tuple(c.kind for c in cls), descriptors=tuple(c.descriptor for c in cls),
+                         names=tuple(c.name for c in cls), alpha=a[None], omega=np.ones(sh), g=g, a_eq=ae,
+                         beta=np.zeros(sh), delta=np.broadcast_to(dpi, sh).copy(),
+                         near_index=np.zeros(sh, np.int64))
+    opt = opt.replace(beta=tb.backscatter_from_tables(a, np.ones((N, J)), ph)[None])
+    at = a.sum(-1)
+    tau = np.cumsum(at * DR) - 0.5 * at * DR
+    near = {c.name: c.near for c in cls if c.near is not None}
+    return dict(grid=RangeGrid(r), optics=opt, phase=ph, near=near, tau_mid=tau, cloud=a[:, :-1].sum(-1) > 0,
+                name=name, instrument=HALO, meta=dict(meta or {}, range_top_m=range_top))
+
+
+def n_to_tau(alpha, tau=TAU_DEPTH):
+    return int(np.ceil(tau / (alpha * DR) - 1e-9))
+
+
+def liquid_case(alpha_km, a_um, range_top_m=RANGE_TOP):
+    """Liquid set (§C.4.5): Mie droplets from cloud top to one-way tau >= 4."""
+    al = alpha_km * 1e-3
+    return build_case(f"liq_a{alpha_km:g}_r{a_um:g}_R{range_top_m / 1e3:g}km", [droplet_class(a_um)],
+                      [(0, 0, n_to_tau(al), al)], range_top=range_top_m,
+                      meta=dict(set="liquid", alpha_km=alpha_km, a_um=a_um))
+
+
+def ice_case(alpha_km, a_um, table="synthetic"):
+    """Ice set (§C.4.5): one ice layer to one-way tau >= 4 or 3 km deep, whichever is shallower."""
+    al = alpha_km * 1e-3
+    n = min(n_to_tau(al), int(ICE_MAX_DEPTH / DR))
+    if table != "synthetic":
+        raise ValueError("TAMUice2016 tables arrive with step R")
+    return build_case(f"ice_{table}_a{alpha_km:g}_r{a_um:g}", [ice_synthetic_class(a_um)], [(0, 0, n, al)],
+                      meta=dict(set="ice", table=table, alpha_km=alpha_km, a_um=a_um))
+
+
+def layered_cases():
+    """Layered set (§C.4.5), test values: (1) ice (1 km-1, a 50 um, 2 km, tau 2) over liquid (30 km-1, 8 um,
+    to tau >= 4 below the ice), as `halo_ice_over_liquid`; (2) liquid (10 km-1, 8 um, 105 m, tau 1.05) over
+    the same ice to tau >= 4; (3) two liquid layers (30 km-1, 8 um), the first 45 m (tau 1.35), the second
+    300 m (20 bins) below its base, to tau >= 4."""
+    drop, ice = droplet_class(8), ice_synthetic_class(50)
+    n_ice = int(2000 / DR)
+    out = [build_case("lay_ice_over_liq", [drop, ice], [(1, 0, n_ice, 1e-3), (0, n_ice, n_to_tau(0.03, 2.0), 0.03)],
+                      meta=dict(set="layered"))]
+    n_l = 7
+    out.append(build_case("lay_liq_over_ice", [drop, ice],
+                          [(0, 0, n_l, 0.01), (1, n_l, n_to_tau(1e-3, TAU_DEPTH - n_l * DR * 0.01), 1e-3)],
+                          meta=dict(set="layered")))
+    out.append(build_case("lay_two_liquid", [drop], [(0, 0, 3, 0.03), (0, 23, n_to_tau(0.03, TAU_DEPTH - 1.35), 0.03)],
+                          meta=dict(set="layered")))
+    return out
+
+
+def mixed_cases(total_km=10.0):
+    """Mixed set (§C.4.5): every cloud bin holds liquid (8 um) and ice (50 um) at extinction ratios 10:1,
+    1:1, 1:10, total 10 km-1, to tau >= 4."""
+    drop, ice = droplet_class(8), ice_synthetic_class(50)
+    al = total_km * 1e-3
+    out = []
+    for rl, ri in ((10, 1), (1, 1), (1, 10)):
+        fl = rl / (rl + ri)
+        n = n_to_tau(al)
+        out.append(build_case(f"mix_{rl}to{ri}", [drop, ice], [(0, 0, n, al * fl), (1, 0, n, al * (1 - fl))],
+                              meta=dict(set="mixed", ratio=f"{rl}:{ri}")))
+    return out
+
+
+def stage1_liquid_cases():
+    cases = [liquid_case(a, r) for a in (5, 10, 30, 60) for r in (5, 8, 12)]
+    cases += [liquid_case(a, 8, R) for a in (10, 30) for R in (3000.0, 6000.0, 12000.0)]
+    return cases

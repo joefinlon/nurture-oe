@@ -5,6 +5,12 @@ Subcommands (run with PYTHONPATH=src in a worktree, in the `nurture-oe` environm
   kickoff   deterministic prints of step 2: C1 and C2 side by side on the `halo_liquid_30` liquid, alone and
             under ice, at the same depths; the lobe-weighted mean of 1 - P33/P11 of the droplet tables
             (the size of Asm8). Writes docs/reports/lidar_ms_validation_kickoff.{md,csv}.
+  pilot     step 3, the epsilon pilot (§C.2.7 rule 2): the X8 slab (scalar, A5 truth) and one HALO liquid case
+            (polarized) at epsilon_ddis = 0.1, 0.25, 0.5, 0.75 with equal packets and two seeds each.
+            Writes docs/reports/lidar_ms_validation_pilot.{json,csv}.
+  timing    packets per second on the HALO liquid case at 8, 12 and 16 workers.
+  estimate  probe every campaign case at the chosen epsilon pair and estimate the wall time of the
+            campaign (doubling ladder to rule 1, capped at 2e9 packets or 30 min per run).
 
 Nothing inside F(x) is tuned here [DECISION D34]; the campaign selects between documented alternatives,
 sets validity flags and sizes M [DECISION D33].
@@ -14,6 +20,9 @@ from __future__ import annotations
 import argparse
 import csv
 import io
+import json
+import os
+import time
 from pathlib import Path
 
 import numpy as np
@@ -137,10 +146,201 @@ def _kickoff_md(rows, asm8):
     return s.getvalue()
 
 
+# --- step 3: epsilon pilot, timing, estimate --------------------------------------------------------
+EPS_PILOT = (0.1, 0.25, 0.5, 0.75)
+N_PILOT_HALO = 40_000_000
+N_PILOT_SLAB = 200_000_000
+N_PROBE = 4_000_000
+N_START = 16_000_000              # first pooled level of a campaign run
+
+
+def halo_pilot_case():
+    from lidar_ms_cases import liquid_case
+    return liquid_case(30, 8)
+
+
+def slab_case():
+    """The X8 fixture: `halo_thin_slab` on the Gaussian-lobe tables, 2 % isotropic, the rest absorbed."""
+    from mc_cases import lobe_case, tau_mid
+    grid, inst, opt, ph, _ = lobe_case("halo_thin_slab", iso_fraction=0.02)
+    return dict(grid=grid, optics=opt, phase=ph, instrument=inst, name="x8_slab",
+                cloud=opt.alpha[0, :, :3].sum(-1) > 0, tau_mid=tau_mid(grid, opt))
+
+
+def a5_bin_means(case):
+    from scipy.integrate import quad
+    from test_pvc import _a5_integral
+    c = ref_case("halo_thin_slab")
+    a = c.optics.alpha[0, :, :3].sum(-1)
+    idx = np.flatnonzero(a > 0)
+    redge = c.grid.r_half[0, idx[0]]
+    out = []
+    for i in idx:
+        lo, hi = c.grid.r_half[0, i] - redge, c.grid.r_half[0, i + 1] - redge
+        out.append(quad(lambda d: _a5_integral(c, d), lo, hi, epsrel=1e-10)[0] / (hi - lo))
+    return idx, np.array(out)
+
+
+def pilot(args):
+    import lidar_ms_mcrun as mr
+    w = args.workers
+    halo, slab = halo_pilot_case(), slab_case()
+    res = dict(halo={}, slab={}, workers=w, n_halo=N_PILOT_HALO, n_slab=N_PILOT_SLAB)
+    stats_h, stats_s = {}, {}
+    mh, ms = mr.eval_mask(halo), mr.eval_mask(slab)
+    idx, mbar = a5_bin_means(slab)
+    for eps in EPS_PILOT:
+        for rep in (0, 1):
+            t = time.time()
+            lv = mr.run_level(halo, eps, N_PILOT_HALO, mr.seed_of("pilot", halo["name"], eps, rep), w)
+            st = mr.stats(mr.pool([lv]), halo["optics"].kinds)
+            stats_h[(eps, rep)] = st
+            a, b = mr.rule1ab(st, mh)
+            res["halo"][f"{eps}_{rep}"] = dict(
+                seconds=lv["seconds"], max_rel_se=float(np.max(st["se"][mh] / st["beta"][mh])),
+                max_se_delta=float(np.max(st["se_delta"][mh])), spike_max=float(st["spike"][mh].max()),
+                rule1a_bins_ok=int(a.sum()), rule1b_bins_ok=int(b.sum()), n_eval=int(mh.sum()),
+                packets_needed=mr.packets_needed(st, mh, N_PILOT_HALO),
+                rel_se=(st["se"][mh] / st["beta"][mh]).tolist(), se_delta=st["se_delta"][mh].tolist(),
+                beta=st["beta"][mh].tolist(), delta=st["delta"][mh].tolist())
+            print(f"halo eps {eps} rep {rep}: {lv['seconds']:.1f}s ({time.time() - t:.1f}s wall)", flush=True)
+            lv = mr.run_level(slab, eps, N_PILOT_SLAB, mr.seed_of("pilot", "x8_slab", eps, rep), w, polarized=False)
+            p = mr.pool([lv])
+            st = mr.stats(p, slab["optics"].kinds)
+            stats_s[(eps, rep)] = st
+            b = p["batches"][:, idx].sum(axis=(2, 4))       # (batch, bin, order)
+            ratio_b = b[:, :, 1] / b[:, :, 0]
+            ratio = b[:, :, 1].mean(0) / b[:, :, 0].mean(0)
+            res["slab"][f"{eps}_{rep}"] = dict(
+                seconds=lv["seconds"], bias_vs_a5=(ratio / mbar - 1).tolist(),
+                se_ratio=(ratio_b.std(0, ddof=1) / np.sqrt(b.shape[0]) / mbar).tolist(),
+                max_rel_se=float(np.max(st["se"][ms] / st["beta"][ms])), spike_max=float(st["spike"][ms].max()))
+            print(f"slab eps {eps} rep {rep}: {lv['seconds']:.1f}s", flush=True)
+    pairs = {}
+    for i, e1 in enumerate(EPS_PILOT):
+        for e2 in EPS_PILOT[i:]:
+            ok, sum_ok, worst = mr.rule1c(stats_h[(e1, 0)], stats_h[(e2, 1)], mh)
+            oks, sum_oks, worsts = mr.rule1c(stats_s[(e1, 0)], stats_s[(e2, 1)], ms, polarized=False)
+            pairs[f"{e1}-{e2}"] = dict(halo_bins_ok=int(ok.sum()), halo_sum_ok=sum_ok, halo_worst_over_tstar=worst,
+                                       slab_bins_ok=int(oks.sum()), slab_sum_ok=sum_oks,
+                                       slab_worst_over_tstar=worsts)
+    res["pairs"] = pairs
+    se01 = np.mean([stats_h[(0.1, r)]["se"] / stats_h[(0.1, r)]["beta"] for r in (0, 1)], axis=0)[mh]
+    res["n_eff"] = {}
+    for eps in EPS_PILOT[1:]:
+        se = np.mean([stats_h[(eps, r)]["se"] / stats_h[(eps, r)]["beta"] for r in (0, 1)], axis=0)[mh]
+        res["n_eff"][str(eps)] = (-2 * np.log(se / se01) / np.log((1 - eps) / 0.9)).tolist()
+    res["halo_tau_eval"] = halo["tau_mid"][mh].tolist()
+    res["slab_tau_eval"] = slab["tau_mid"][ms].tolist()
+    res["slab_a5_mbar"] = mbar.tolist()
+    REPORTS.mkdir(parents=True, exist_ok=True)
+    (REPORTS / "lidar_ms_validation_pilot.json").write_text(json.dumps(res, indent=1))
+    _print_pilot(res)
+
+
+def _print_pilot(res):
+    print("\nHALO liquid 30 km-1, 8 um (polarized), per eps (mean of 2 seeds):")
+    print("eps   s/run  max relSE  max SE(delta)  spike  bins ok 1a/1b  packets for 1a")
+    for eps in EPS_PILOT:
+        r = [res["halo"][f"{eps}_{k}"] for k in (0, 1)]
+        m = lambda key: np.mean([x[key] for x in r])  # noqa: E731
+        print(f"{eps:4}  {m('seconds'):6.1f}  {m('max_rel_se'):.4f}     {m('max_se_delta'):.4f}         "
+              f"{m('spike_max'):.4f} {r[0]['rule1a_bins_ok']}/{r[0]['rule1b_bins_ok']} of {r[0]['n_eval']}   "
+              f"{m('packets_needed'):.2e}")
+    print("\nX8 slab (scalar): order-2/order-1 vs A5, bias % per slab bin (rep 0) and SE %")
+    for eps in EPS_PILOT:
+        r = res["slab"][f"{eps}_0"]
+        print(f"{eps:4}  bias " + " ".join(f"{100 * b:+6.2f}" for b in r["bias_vs_a5"]) +
+              "   SE " + " ".join(f"{100 * b:5.2f}" for b in r["se_ratio"]) + f"  spike {r['spike_max']:.3f}")
+    print("\nRule 1(c) pairs (eps1 seed 0 vs eps2 seed 1): bins ok, sum ok, worst |d|/(t* SE)")
+    for k, v in res["pairs"].items():
+        print(f"{k:10s} halo {v['halo_bins_ok']} {v['halo_sum_ok']} {v['halo_worst_over_tstar']:.2f}   "
+              f"slab {v['slab_bins_ok']} {v['slab_sum_ok']} {v['slab_worst_over_tstar']:.2f}")
+    print("\nn_eff from SE(eps)/SE(0.1) = ((1-eps)/0.9)^(-n/2), per evaluated HALO bin (tau):")
+    print("tau  " + " ".join(f"{t:5.2f}" for t in res["halo_tau_eval"]))
+    for eps, v in res["n_eff"].items():
+        print(f"{eps:4} " + " ".join(f"{x:5.1f}" for x in v))
+
+
+def timing(args):
+    import lidar_ms_mcrun as mr
+    halo = halo_pilot_case()
+    out = {}
+    for w in args.worker_counts:
+        lv = mr.run_level(halo, 0.5, args.n, mr.seed_of("timing", w, args.n), w, force=True)
+        out[w] = dict(seconds=lv["seconds"], rate=args.n / lv["seconds"])
+        print(f"workers {w:2d}: {lv['seconds']:.1f} s for {args.n:.1e} packets -> {out[w]['rate']:.3g} packets/s",
+              flush=True)
+    out["cpu"] = os.cpu_count()
+    (REPORTS / "lidar_ms_validation_timing.json").write_text(json.dumps(out, indent=1))
+
+
+def campaign_cases(include_ice=True):
+    import lidar_ms_cases as lc
+    cases = lc.stage1_liquid_cases()
+    if include_ice:
+        cases += [lc.ice_case(a, r) for a in (0.3, 1, 3) for r in (20, 50, 150)]
+    return cases + lc.layered_cases() + lc.mixed_cases()
+
+
+def estimate(args):
+    import lidar_ms_mcrun as mr
+    timing_ = json.loads((REPORTS / "lidar_ms_validation_timing.json").read_text())
+    rate_w = {int(k): v["rate"] for k, v in timing_.items() if k.isdigit()}
+    w = args.workers
+    rows = []
+    for case in campaign_cases():
+        mask = mr.eval_mask(case)
+        need, sec_per_packet = [], []
+        for eps in args.eps:
+            lv = mr.run_level(case, eps, N_PROBE, mr.seed_of("probe", case["name"], eps), w)
+            st = mr.stats(mr.pool([lv]), case["optics"].kinds)
+            need.append(mr.packets_needed(st, mask, N_PROBE))
+            sec_per_packet.append(lv["seconds"] / N_PROBE)
+        tot_s = 0.0
+        ladders, capped = [], False
+        for nreq, spp in zip(need, sec_per_packet):
+            n = N_START
+            while n < nreq and n < mr.CAP_PACKETS:
+                n *= 2
+            n = min(n, mr.CAP_PACKETS)
+            t = n * spp
+            if t > mr.CAP_SECONDS or nreq > mr.CAP_PACKETS:
+                capped = True
+            tot_s += min(t, mr.CAP_SECONDS)
+            ladders.append(n)
+        rows.append(dict(case=case["name"], set=case["meta"].get("set"), n_eval=int(mask.sum()),
+                         packets_needed=[f"{x:.2e}" for x in need], ladder=[f"{x:.1e}" for x in ladders],
+                         sec_per_1e6=[1e6 * x for x in sec_per_packet], est_seconds_w=tot_s, capped=capped))
+        print(f"{case['name']:26s} eval {mask.sum():3d}  need {need[0]:.2e}/{need[1]:.2e}  "
+              f"s/1e6 {1e6 * sec_per_packet[0]:.2f}  est {tot_s / 60:6.1f} min{'  CAP' if capped else ''}",
+              flush=True)
+    total = sum(r["est_seconds_w"] for r in rows)
+    ice_tamu = sum(r["est_seconds_w"] for r in rows if r["case"].startswith("ice_") and "_r150" not in r["case"])
+    out = dict(eps=args.eps, workers=w, rows=rows, total_seconds_w=total, tamu_ice_seconds_w=ice_tamu)
+    for wk, rate in sorted(rate_w.items()):
+        f = rate_w.get(w, rate) / rate
+        out[f"total_hours_{wk}_workers"] = (total + ice_tamu) * f / 3600
+        print(f"workers {wk:2d}: campaign (stage 1 + ice synthetic + TAMU + layered + mixed) "
+              f"~ {(total + ice_tamu) * f / 3600:.1f} h")
+    (REPORTS / "lidar_ms_validation_estimate.json").write_text(json.dumps(out, indent=1))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("kickoff").set_defaults(func=kickoff)
+    sp = sub.add_parser("pilot")
+    sp.add_argument("--workers", type=int, default=16)
+    sp.set_defaults(func=pilot)
+    sp = sub.add_parser("timing")
+    sp.add_argument("--worker-counts", type=int, nargs="+", default=[8, 12, 16])
+    sp.add_argument("--n", type=int, default=20_000_000)
+    sp.set_defaults(func=timing)
+    sp = sub.add_parser("estimate")
+    sp.add_argument("--eps", type=float, nargs=2, default=[0.25, 0.5])
+    sp.add_argument("--workers", type=int, default=16)
+    sp.set_defaults(func=estimate)
     args = ap.parse_args(argv)
     args.func(args)
 

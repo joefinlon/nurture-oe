@@ -118,6 +118,8 @@ def run_profile(r, alpha, omega, a_eq, kinds, phase: PhaseTables, instrument: In
       events : (N, J, 2, 3, 2) apparent backscatter by threshold, large-angle-event class (0, 1, >= 2)
           and polarization (§C.2.7 rule 5)
       events_batches : (n_batches, N, J, 2, 3, 2) the same per batch
+      peak_raw, total_raw : (N,) largest single contribution and sum of contributions (unscaled), so that
+          runs with different seeds can be pooled
     """
     r = np.asarray(r, dtype=float)
     N, J = alpha.shape
@@ -155,7 +157,7 @@ def run_profile(r, alpha, omega, a_eq, kinds, phase: PhaseTables, instrument: In
     peak = np.max([pk for _, pk, _ in res], axis=0)
     with np.errstate(divide="ignore", invalid="ignore"):
         spike = np.where(total > 0, peak / total, 0.0)
-    return dict(beta=beta, batches=batches, se=se, spike=spike, thresholds=thresholds,
+    return dict(beta=beta, batches=batches, se=se, spike=spike, thresholds=thresholds, peak_raw=peak, total_raw=total,
                 events=np.tensordot(w, ev_batches, axes=1), events_batches=ev_batches)
 
 

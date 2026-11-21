@@ -464,3 +464,9 @@ Finding: When TAMU's native angle nodes were merged with the refined lobe grid, 
 
 The 18 TAMU cases were re-run; the other 63 were unaffected.
 Impact: §C.2.7 could add an acceptance check that the mean number of collisions per packet exceeds one in cloud, or that a ladder of orders is populated, so that a degenerate table cannot pass rule 1.
+
+### 2026-11-21 — lidar_ms M13: all four gates pass; Gate3 needs `wide_coarsen` ≥ 2 and is superlinear in bin count
+Type: fact
+Refs: D28, O45  Source: `scripts/lidar_ms_benchmark.py` → `docs/reports/lidar_ms_benchmark.{md,json}` (M5 Pro, 18 cores, NumPy 2.5.4, SciPy 1.18.1)
+Finding: Gate1 0.045 s (limit 0.5 s); Gate2 1.19 s (limit 5 s); Gate3 1.47, 0.44 and 0.17 s at `wide_coarsen` 1, 2 and 4 (limit 0.5 s, met at ≥ 2); Gate4 8.1 s for 1e7 polarized packets on 18 cores (limit 2 h). On an 845-bin HALO-length profile, Gate1's case takes 0.18 s, but Gate3's takes 29, 7.1 and 1.9 s at 1, 2 and 4.
+Impact: D28 holds: no compiled code is needed for `pvc`. The Gate3 verdict is provisional until M12b judges `wide_coarsen` accuracy. If `tdts` is switched on at HALO (handoff decision 2.1), it should run over the cloudy segment only; a full-profile `tdts` Jacobian exceeds 0.5 s.

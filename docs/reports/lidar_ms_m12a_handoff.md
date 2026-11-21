@@ -51,7 +51,7 @@ Each option lists what it costs. A recommendation is given only where the eviden
   - (a) Keep `pvc` only and carry the deficit in M.
   - (b) Use `pvc+tdts` for HALO liquid where α R ρ_fov ≳ 0.1 or α ≳ 30 km⁻¹.
   - (c) Use `pvc+tdts` always.
-- Costs: Gate3 in `lidar_ms_benchmark.md`, and M12b's verdict on `wide_coarsen`.
+- Costs: Gate3 passes at `wide_coarsen` ≥ 2 on 200 bins (0.44 s; 0.17 s at 4), but a full 845-bin HALO profile costs 1.9 s even at 4 (`lidar_ms_benchmark.md`). So (b) means applying `tdts` to the cloudy segment only. M12b's verdict on `wide_coarsen` is still needed.
 - Recommendation: (b) or (c), subject to Gate3. `tdts` removes most of the dense-liquid deficit (e.g. 14.7 → 6.5 %) and costs almost nothing in accuracy elsewhere.
 
 **2.2 Closure** `[OPEN O40]`, `[D26]`
@@ -162,8 +162,8 @@ In liquid the β bias also depends on geometry (report §3), so an S4 parametriz
 | d714b1b | Step 4: liquid stage 1, Dep variants hook, report generator |
 | aeb7322 | Backscatter-class tally (Joe's option (b)) |
 | 2d6a26b | `mc` table guard, angle-grid merge (TAMU fix) |
-| step 5 commit | Ice/layered/mixed runs analysed, validation report, this handoff, findings, overview |
-| step 6 commit | M13 benchmark and report |
+| cf0e51c | Step 5: ice/layered/mixed runs analysed, validation report, this handoff, findings, overview |
+| (next commit) | Step 6: M13 benchmark and report; this table |
 
 - **Tests:** `pytest tests/lidar_ms -m "slow or not slow"` → 333 passed, 1 skipped (P4, reported in M12b), 61 s. `tests/test_tamuice2016.py` → 8 passed.
 - **Branches.** `claude/lidar-scattering-m12a-m13-3fbb1d` is based on `lidar-ms-build` and not merged. The scratch branch `claude/mc-backscatter-class` (scratchpad worktree `bkcls`) is fully cherry-picked into it and can be deleted.

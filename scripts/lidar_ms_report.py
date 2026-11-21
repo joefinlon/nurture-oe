@@ -119,6 +119,8 @@ def analyze(case, s):
         for j, (kind, name) in enumerate(zip(o.kinds, o.names)):
             if kind == "molecular" and not np.any(o.alpha[0, i, :-1] > 0):
                 continue
+            if kind != "molecular" and o.alpha[0, i, j] <= 0:     # delayed light of a class absent here:
+                continue                                          # pvc books none (case row: absent_share)
             m, se = mc["by_class"][i, j], mc["se_class"][i, j]
             if m <= 0:
                 continue
@@ -134,7 +136,8 @@ def analyze(case, s):
             beta_rows.append(row)
         m, se = mc["total"][i], mc["se_total"][i]
         row = dict(case=case["name"], set=meta.get("set"), bin=int(i), tau=float(tau[i]), depth_m=np.nan,
-                   cls="total", kind="total", converged=bool(conv[i]), mc=float(m), mc_se_pct=float(100 * se / m))
+                   cls="total", kind="total", converged=bool(conv[i]), mc=float(m), mc_se_pct=float(100 * se / m),
+                   flags=int(pr["c2"].flags[0, i]))
         for key, ret in pr.items():
             if key != "c1":
                 row[f"bias_{key}_pct"] = 100 * (float(ret.total[0, i]) / m - 1)
@@ -168,6 +171,10 @@ def analyze(case, s):
                     wide_share_0p1=float(w), wide_share_0p3=float(w3), wide_share_max_bin=float(np.nanmax(wb)),
                     tdts_over_pvc_max_pct=float(100 * np.nanmax(np.abs(tdts))) if np.isfinite(tdts).any() else np.nan,
                     unconverged_bins=";".join(str(int(i)) for i in np.flatnonzero(ev & ~conv)))
+    absent = (o.alpha[0] <= 0) & np.array([k != "molecular" for k in o.kinds])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        sh = (mc["by_class"] * absent).sum(1) / mc["total"]
+    case_row["absent_share_max_bin"] = float(np.nanmax(sh[ev])) if ev.any() else np.nan
     for k in ("alpha_km", "a_um", "range_top_m", "table", "ratio"):
         if k in meta:
             case_row[k] = meta[k]

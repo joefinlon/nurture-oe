@@ -438,6 +438,11 @@ def _tables_md(beta, delta, cases, blk):
             vals.append(f"{v:.3g}" if isinstance(v, float) else str(v))
         p("| " + " | ".join(vals) + " |")
     p()
+    if "table" in C:                                       # ice by table (synthetic, TAMUice2016 habit)
+        tab = dict(zip(C["case"], C["table"]))
+        for T in (B, D):
+            if not T.empty:
+                T["set"] = [f"ice/{tab[c]}" if st == "ice" else st for st, c in zip(T["set"], T["case"])]
     if not B.empty:
         Bc = B[B.converged & (B.kind != "molecular")]
         p("## β̂ bias of `pvc` (native, near-180° tables) against `mc`, % by set, class kind and one-way τ")
@@ -472,7 +477,7 @@ def _tables_md(beta, delta, cases, blk):
         for sp, g in mol.groupby("split"):
             p(f"- Molecular class in cloud, {sp} split: " + _stat(g["bias_c2_pct"]))
         p()
-        if "range_top_m" in C:
+        if {"range_top_m", "alpha_km", "a_um"} <= set(C.columns):
             L = Bc[Bc.kind == "liquid"].merge(C[["case", "alpha_km", "a_um", "range_top_m"]], on="case")
             L = L[(L.a_um == 8) & L.alpha_km.isin([10, 30])]
             if L.range_top_m.nunique() > 1:

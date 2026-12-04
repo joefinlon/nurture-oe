@@ -675,3 +675,30 @@ Finding: Definitions (stated in the script):
 
 The `tdts` window, first cloud top to signal loss plus one margin bin, has a median of 10 bins for opaque cases (90 %: 175, 99 %: 335) and 90 bins otherwise. The 15:30–16:00 segment is ice over liquid: R 7.5–10 km, 31 % opaque, windows with a median of 135 bins (90 %: 212). From the mask alone at 0.5 s, 24,168 profiles have a liquid top; the depth to the first NaN of `Type` has a median of 150 m. The undocumented class 5 ("NLM", `[G17]`) starts a median 120 m below the liquid top in 34 % of profiles. It is reported, not interpreted.
 Impact: The M12a liquid set (R 3–12 km, α 5–60 km⁻¹) brackets NURTURE. The relevant cells are R ≈ 8–11 km and α ≈ 15–45 km⁻¹ at τ ≤ 3, i.e. the 9 and 12 km rows of T1 and T15. A `tdts` window would be short (≈ 10 bins) for single-layer liquid, but 135–335 bins under ice. That needs `wide_coarsen` ≥ 2 to meet Gate3 (T4), and the column above the window has to be handled (T4).
+
+### 2026-12-04 — M12c step 6: S_MS sizing for β̂ regenerated on 60 m ice blocks with case counts; provisional M restated
+Type: fact
+Refs: O35, O43, D33, D34  Source: `scripts/lidar_ms_m12c_sms.py` → `docs/reports/lidar_ms_m12c_sms.{md,json,csv}`
+Finding: Bias of `pvc` native against `mc`, by class (Dep10 as coded; T9 failed, so the liquid rows are unchanged), over converged acceptance units. A unit is a 60 m ice block aligned to its layer top or a 15 m liquid bin; its τ cell is the mean τ of its bins. Mean % (s.d.), with units / cases per cell:
+
+| Regime | τ 0–0.5 | 0.5–1 | 1–2 | 2–3 |
+|---|---|---|---|---|
+| Liquid, single layer (15 m) | −1.1 (1.5) 144/48 | −2.3 (3.2) 132/36 | −7.5 (5.2) 276/48 | −13.5 (6.2) 288/48 |
+| Ice, synthetic | −1.3 (0.9) 114/9 | −3.5 (1.7) 102/9 | −4.5 (2.8) 65/6 | −8.5 (4.5) 43/6 |
+| Ice, TAMU 8_columns | −3.5 (3.0) 76/6 | −11.3 (6.0) 68/6 | −14.0 (10.0) 43/4 | −25.6 (15.6) 29/4 |
+| Ice, TAMU single_column | −3.7 (2.9) 76/6 | −10.8 (5.6) 68/6 | −12.4 (9.6) 44/4 | −21.8 (15.5) 26/4 |
+| Ice, TAMU plate | −7.7 (4.6) 76/6 | −18.4 (7.3) 67/6 | −19.0 (8.6) 40/4 | −29.5 (12.1) 15/3 |
+| Ice under thin liquid | — | — | −16.2 (11.4) 16/1 | −41.3 (3.9) 16/1 |
+| Liquid under ice | — | — | — | −20.1 (6.2) 2/1 |
+| Liquid in mixed bins (15 m) | −4.2 (2.5) 9/3 | −7.3 (4.6) 12/3 | −9.7 (6.2) 18/3 | −17.3 (5.0) 19/3 |
+| Ice in mixed bins | −3.6 (0.6) 3/3 | −3.2 (0.2) 3/3 | −2.3 (0.8) 3/3 | −7.8 (4.6) 6/3 |
+
+Bin counts, and the ice-over-liquid, liquid-over-ice and two-liquid rows, are in the .md. The liquid row reproduces M12a exactly, which checks the machinery. On units, the ice rows keep their τ ≤ 1 values and deepen at τ 2–3 by 2–5 points (TAMU: −21.1, −17.1 and −24.4 % on 15 m bins become −25.6, −21.8 and −29.5 %). The 15 m subset had been biased towards the converging, less negative bins. Cells at τ > 1 hold only the α = 1 and 3 km⁻¹ cases: the α = 0.3 km⁻¹ cases end at τ ≈ 0.9.
+
+Restated provisional M (§C.2.2):
+- TAMU ice: −11 % (columns) and −18 % (plates) at τ 0.5–1, unchanged; −22 % to −30 % at τ 2–3, replacing "60 m blocks reach −23 %".
+- Ice under thin liquid: −16 ± 11 % at τ 1–2 and −41 ± 4 % at τ 2–3, replacing a single −28 ± 15 %. Pooled over τ 1–3 this is still −29 ± 16 %, but its τ dependence is strong.
+- First liquid bin under ice: −20 ± 6 %, replacing −24.5 %.
+- Liquid in mixed bins: unchanged; ice in mixed bins: within −4 % to τ 2, −8 % at τ 2–3.
+Also: ice_synthetic_a1_r50 fails the per-case τ ≤ 3 sum check (ε runs differ by 0.083 %, 3.5 SE). With 81 cases the family-wise limit is t* = 4.9, so this is consistent with chance and immaterial.
+Impact: These are the M-term values for S4 (test configuration: case values are test values; TAMU rows rest on the verified reader, T12). The layered rows come from one case each, so their s.d. is within-case spread and does not cover case-to-case variation. T6 (session B) supplies the extension.

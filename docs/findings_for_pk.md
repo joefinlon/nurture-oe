@@ -499,3 +499,61 @@ Type: fact
 Refs: G20, O26  Source: `P22.dat`, `P44.dat`, 8_columns/single_column/plate Rough050, 0.53 µm, θ = 180°
 Finding: At 180°, P33 = −P22 holds exactly for every size, but |P44 + 2P22 − P11|/P11 reaches 0.14, 0.09 and 0.16 (8_columns, single_column, plate) for D ≤ 100 µm, and is ≤ 6e-7 for D > 100 µm. For randomly oriented particles with a plane of symmetry, both identities hold.
 Impact: None for linear-polarization lidar (`lidar_ms` uses P11, P12, P22, P33, P34; P44 only carries V). It is a caveat for any circular-polarization use of the small-size TAMU matrices.
+
+### 2026-12-04 — M12c step 2(a): C2 is the default closure; no frozen value moved
+Type: fact
+Refs: D26  Source: `src/lidar_ms/schema.py` (`SolverConfig.closure = "near_backscatter"`), `src/lidar_ms/polarization.py`, `tests/lidar_ms/test_polarization.py`
+Finding: The default closure is now C2. C1 stays available (`closure="hu"`) and is computed as a diagnostic by `diagnose_closures`. `"auto"` stays available but no default uses it. Two interpretation choices were needed:
+- Where no present particulate class has a near-backscatter table, C2 has nothing to apply, so the profile's `closure_used` is `"none"`. Previously C2 fell back silently.
+- C1's flag bits (0, 1, 3) are now set only when C1 is the active closure or `diagnose_closures=True`.
+K2 (frozen C1 values) and K3 (`"auto"`) now name their closure explicitly. Their frozen values are unchanged. A new test checks the default. No other test or reference file depended on the old default: the `pvc`/`tdts` regressions and J1–J3 run with the default and pass unchanged.
+Impact: Every δ row computed with default settings now uses C2. The M12a δ comparisons already reported both closures, so no number changes.
+
+### 2026-12-04 — M12c step 2(b): flag bit 2 is LOBE_SCALE_PATH; its minimum optical depth has no default
+Type: OPEN-candidate
+Refs: O41, O43  Source: `src/lidar_ms/constants.py`, `src/lidar_ms/forward.py::lobe_path_flags`, `SolverConfig.lobe_path_tau_min`; K6 in `tests/lidar_ms/test_polarization.py`
+Finding: Bit 2 (formerly C1_NEGATIVE) is raised in a bin when, on the path from the top to that bin (the bin included), at least two lobe-forming classes each have a cumulative one-way optical depth above `lobe_path_tau_min`, and the largest-to-smallest ratio of their Θ exceeds 3. Two interpretation choices:
+- A class's Θ on the path is its extinction-weighted RMS, the second-moment rule of (C.1).
+- The ratio 3 reuses `LOBE_MIXTURE_RATIO` (bit 4).
+`lobe_path_tau_min` defaults to `None`, which leaves the bit off: per the brief, its value is Joe's decision (§C.4.6). Tests use 0.1 as a test value only. K6 is rewritten with a liquid-over-ice path case, plus a test showing the bit is never raised while the value is `None`.
+Impact: Bit 2 is not raised in any run until `[O43]` sets the minimum. The values M12a saw (liquid over ice, ice under liquid) suggest it would mark the layered rows. **Decision not taken:** the minimum optical depth.
+
+### 2026-12-04 — M12c step 2(c): McConfig.epsilon_ddis default 0.25; one test pinned
+Type: fact
+Refs: D33  Source: `src/lidar_ms/schema.py`; `tests/lidar_ms/test_mc_scalar.py::test_mc_returns_and_reproducibility`
+Finding: The default DDIS probability is now 0.25 (was 0.1). The `McConfig` docstring now states that its defaults are not reference-grade: the campaign sets n_photons, the ε pair and seeds itself. Grep and full runs of the slow suite found one test that depended on the default: `test_mc_returns_and_reproducibility` compared a helper run (ε = 0.1) with a library-default run. It now passes ε = 0.1 explicitly. No frozen file, reference value or campaign number used the default; the campaign always passed ε explicitly (0.25/0.5).
+Impact: None on reported numbers.
+
+### 2026-12-04 — M12c step 2(d): orders ≥ 2 populated in every acceptance unit of all 81 cached M12a cases
+Type: fact
+Refs: D33  Source: `scripts/lidar_ms_mcrun.py::rule1_units` (`orders2`), `scripts/lidar_ms_m12c_units.py` → `docs/reports/lidar_ms_m12c_units.csv`; `tests/lidar_ms/test_mc_acceptance.py`
+Finding: Rule 1 now also requires the class's tally of orders ≥ 2 to be non-zero in every unit in cloud. This is the degenerate-table check proposed after the TAMU grid bug of M12a. A test with zeroed order ≥ 2 tallies fails it. Applied to all 81 cached reference runs, the check fails in no unit.
+Impact: The post-fix M12a reference runs carry multiple scattering throughout. The check is cheap and stays on in session B.
+
+### 2026-12-04 — M12c step 2(e): 60 m ice blocks; M12a block SEs were per-batch, not quadrature; 67 of 81 cases fully converge under the new rule
+Type: fact
+Refs: D33, O21  Source: `scripts/lidar_ms_mcrun.py` (`acceptance_units`, `unit_stats`, `evaluate`, `run_case`), `scripts/lidar_ms_m12c_units.py` → `docs/reports/lidar_ms_m12c_units.csv`; `tests/lidar_ms/test_mc_acceptance.py`
+Finding: The campaign runner now judges rule 1 and the packet stop rule on units:
+- ice classes: 60 m blocks (four 15 m bins) aligned to each layer top within τ ≤ 3;
+- liquid and other non-ice classes: 15 m bins;
+- unit SE: from per-batch unit totals.
+Three interpretation choices:
+- A remainder of fewer than four bins joins the last full block of its layer; a layer shorter than four bins is one unit.
+- Each unit is judged on its own class's tally (the backscatter-class split where present), not on the bin total.
+- The unit spike is max(spike_k · total_k)/unit value.
+
+The M12a "blocks" of the S_MS table were also per-batch block totals (so not quadrature). They were taken over consecutive evaluated bins from the first cloud top, not from each layer top, and judged β only.
+
+On the cached runs: all 48 liquid cases and lay_two_liquid converge as before. Ice converges fully in 13 of 24 single-layer cases, against 4 of 24 on bins. Converged bins rise, e.g. ice_8_columns_a1_r20 from 142/198 to 190/198 and ice_plate_a1_r50 from 97/198 to 116/198. The layered ice cases converge fully: lay_liq_over_ice goes from 85/136 to 136/136. mix_10to1 and mix_1to10 lose one 15 m bin each (one minor-class unit, failing on SE and on spike respectively), because units are now judged per class. ice_synthetic_a1_r50 fails the τ ≤ 3 sum check (rule 3); it is examined in step 6.
+Impact: The ice and layered rows of S_MS can be built from more bins (step 6). The remaining ice failures are mostly rule 1(a) at α = 1 km⁻¹ and a ≥ 50 µm; the M12a packet cap stopped those runs, which is what the session-B budget must cover if they are re-run.
+
+### 2026-12-04 — M12c step 2(f), T13: `mc` tally of paths touched by a wide-lobe class
+Type: fact
+Refs: O43  Source: `McConfig.wide_classes`, `src/lidar_ms/mc/transport.py` (`launch`, `wide_mixture`, `redirect`), `mc/estimator.py::local_estimate`, `mc/driver.py`; `tests/lidar_ms/test_mc_touched.py`; `scripts/lidar_ms_mcrun.py::wide_tally`
+Finding: `McConfig.wide_classes` (default `()`, off) names the class indices treated as wide-lobe. The packet carries St, the part of its Stokes vector (scalar mode: the intensity share) on paths scattered at least once by such a class. At each collision, St ← [P_mix L St + P_wide L (S − St)]/p_mix, with P_wide the wide classes' share of the mixture at the realised angle. It is then normalized by S_I like S. The local estimate books the contribution made with St as `touched` (N, J, 3, 2), by collision class, order and polarization; `beta − touched` is the narrow-only part. No random numbers are drawn. With the tally on, every other tally (beta, batches, events, backscatter, peak, total) is bit-identical in scalar and polarized mode (tested). Further tests:
+- order 1 is never touched;
+- touched lies within [0, total];
+- with every class wide, touched equals beta for orders ≥ 2 in every batch;
+- an empty wide class touches nothing.
+Interpretation choice: "touched" refers to collisions before the backscattering one. The class of the backscattering collision is the index j, so the T13 table can be formed either way. The campaign runner reads the indices from `case["meta"]["wide_classes"]` and caches `touched_batches`.
+Impact: Session B can run T6 and T11 with the tally on. Which classes count as wide in each case is set when the cases are built (session B).

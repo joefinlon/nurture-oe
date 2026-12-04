@@ -244,7 +244,8 @@ def test_mc_returns_and_reproducibility():
     cfg = mc_config(40_000, chunk=10_000)
     a = simulate(grid, HALO, opt, cfg, phase=ph)
     b = simulate(grid, HALO, opt, SolverConfig(solver="mc", mc=McConfig(n_photons=40_000, chunk=10_000,
-                                                                          polarized=False, workers=2)), phase=ph)
+                                                                          polarized=False, workers=2,
+                                                                          epsilon_ddis=0.1)), phase=ph)
     np.testing.assert_array_equal(a.beta_par, b.beta_par)
     assert list(a.closure_used) == ["mc_scalar"] and np.all(a.beta_perp == 0)
     assert a.beta_order.shape == (1, 20, 2, 3) and a.stderr_par.shape == (1, 20, 2)

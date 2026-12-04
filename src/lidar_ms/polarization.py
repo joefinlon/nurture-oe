@@ -1,5 +1,7 @@
 """Depolarization under multiple scattering: closures C1 and C2 and the selection rule
-(appendix C §C.2.6, §C.3.4) [DECISION D26].
+(appendix C §C.2.6, §C.3.4) [DECISION D26]. From 2026-12-02 the default is C2 for every profile; C1 is a
+diagnostic (`diagnose_closures`) and "auto" (the v1.14 rule) stays available but is not used in the
+retrieval, because it switches on a state-dependent condition (§C.4.0 rule 10).
 
 The fast solvers are scalar; these closures split each class's apparent backscatter into co- and
 cross-polarized parts. Arrays are bin-major: (N, J, B) per class, (N, B) per bin, (N+1, B) at
@@ -81,6 +83,12 @@ def tables_complete(alpha, lobe, kinds, tables):
     return ~need.any(axis=(0, 1))
 
 
+def table_applies(alpha, kinds, tables):
+    """Per profile: some present particulate class has a near-backscatter table. (N, J, B) -> (B,)."""
+    has = np.array([t is not None and k != "molecular" for t, k in zip(tables, kinds)])
+    return (np.real(alpha) > 0)[:, has].any(axis=(0, 1))
+
+
 def polarize(beta_ms, beta_ss, delta, kinds, descriptors, config, *, dr, r, alpha, lobe, tu, Mt, gamma2,
              theta2, F_minus, F_plus, tables, near_index, rho_fov):
     """Apply the configured closure per profile.
@@ -89,7 +97,8 @@ def polarize(beta_ms, beta_ss, delta, kinds, descriptors, config, *, dr, r, alph
     -------
     par, perp : (N, J, B)
     closure_used : (B,) object array of "hu", "near_backscatter" or "none"
-    flags : (N, B) uint16  bits 0-3 (and 5 for tables used by C2)
+    flags : (N, B) uint16  C1 bits 0, 1, 3 where C1 is selected or diagnosed (bit 2 is LOBE_SCALE_PATH, set in
+        `forward`)
     diag : dict or None  {"closure": (B,), "beta_perp": (N, J, B)} from the closure not selected
     """
     N, J, B = beta_ms.shape
@@ -107,6 +116,10 @@ def polarize(beta_ms, beta_ss, delta, kinds, descriptors, config, *, dr, r, alph
     else:
         choice = np.full(B, mode)
     choice = choice.astype(object)
+    # C2 where no present particulate class has a near-180 table is the single-scatter split: say so
+    # (the caller masks the delta rows of classes without tables; C1 is not substituted, §C.3.4)
+    if mode == "near_backscatter":
+        choice = np.where(table_applies(alpha, kinds, tables), choice, "none").astype(object)
 
     need_c1 = bool(np.any(choice == "hu")) or config.diagnose_closures
     need_c2 = bool(np.any(choice == "near_backscatter")) or config.diagnose_closures
@@ -127,7 +140,6 @@ def polarize(beta_ms, beta_ss, delta, kinds, descriptors, config, *, dr, r, alph
             c1_flags |= np.where(liq_bins & (dacc > C1_DELTA_ACC_MAX), flag("C1_DELTA_RANGE"), 0).astype(np.uint16)
         c1_flags |= np.where(liq_bins & (2.0 * rho_fov * r < C1_MIN_FOOTPRINT), flag("C1_SMALL_FOOTPRINT"),
                              0).astype(np.uint16)
-        c1_flags |= np.where(liq_bins & (np.real(pl) < 0), flag("C1_NEGATIVE"), 0).astype(np.uint16)
         c1_flags |= np.where(liq_bins & above[None, :], flag("C1_UNDER_OTHER_LOBE"), 0).astype(np.uint16)
 
     c2_perp = perp_none.copy()
@@ -154,6 +166,8 @@ def polarize(beta_ms, beta_ss, delta, kinds, descriptors, config, *, dr, r, alph
             perp[..., m] = arr[..., m]
             if name == "hu":
                 flags[:, m] |= c1_flags[:, m]
+    if config.diagnose_closures:                       # C1 bits 0, 1, 3 as diagnostics (§C.3.4)
+        flags |= c1_flags
     diag = None
     if config.diagnose_closures:
         alt = np.where(choice == "hu", "near_backscatter", "hu").astype(object)

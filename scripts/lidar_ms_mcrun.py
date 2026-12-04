@@ -8,6 +8,19 @@ packets: no packet is thrown away, and the pooled set still has 20 independent b
 
 Evaluated bins: in-cloud bins with one-way tau <= 3 at the bin centre (rule 1; clear-air bins carry no
 multiple-scattering question, see the pilot report).
+
+Acceptance units (rule 1 and the packet stop rule of rule 4, amended 2026-12-02 [D33]; M12c session A):
+liquid (and "other") classes are judged per 15 m bin; ice classes per 60 m block of four bins aligned to
+each layer top of that class (a remainder of one to three evaluated bins at the bottom joins the last full
+block of the layer, or stands alone if the layer has none). A unit's value is the class's tally summed over
+its bins (backscatter-class split where the run has it, else the last-collision split), and its standard
+error comes from the per-batch unit totals, never from bin errors added in quadrature. A unit also needs
+orders >= 2 populated in both runs (§C.2.7 amendment (b): a degenerate table, in which every packet dies at
+its first collision, otherwise passes rule 1 on order 1 alone).
+
+M12a (2026-11-20/21) judged rule 1 on the total of every 15 m bin; its supplementary 60 m blocks
+(`lidar_ms_report.blocks`) already used per-batch block totals, but of consecutive evaluated bins counted
+from the first cloud top (not each layer top), rule 1(a) on beta only, on the mean of the two runs.
 """
 from __future__ import annotations
 
@@ -28,6 +41,8 @@ CAP_PACKETS = 2_000_000_000
 CAP_SECONDS = 1800.0
 KEYS = ("batches", "events_batches", "peak_raw", "total_raw", "thresholds")
 BK_SETS = ("layered", "mixed")    # sets run with the backscatter-class tally (Joe, 2026-11-20)
+BLOCK_BINS = 4                    # 60 m ice blocks on 15 m bins (rule 1, amended 2026-12-02)
+BLOCK_KINDS = ("ice",)
 
 
 def seed_of(*parts):
@@ -43,23 +58,35 @@ def backscatter_tally(case):
     return case["meta"].get("set") in BK_SETS
 
 
+def wide_tally(case):
+    """Class indices of the T13 tally (McConfig.wide_classes) for a case: case["meta"]["wide_classes"], set by
+    whoever builds the case (session B); () = off."""
+    return tuple(int(j) for j in case["meta"].get("wide_classes", ()))
+
+
 def run_level(case, eps, n, seed, workers, polarized=True, chunk=100_000, force=False):
     """One cached level: dict with the arrays of KEYS plus n, seconds, eps, seed (and backscatter_batches for
-    the sets of BK_SETS)."""
+    the sets of BK_SETS, touched_batches if the case names wide classes). A cached level without
+    touched_batches is recomputed when the case asks for it: the other tallies come out bit-identical."""
     f = level_path(case, eps, n, seed, polarized)
+    wide = wide_tally(case)
     if f.exists() and not force:
         z = np.load(f)
-        return {k: z[k] for k in z.files} | dict(n=int(z["n"]), seconds=float(z["seconds"]))
+        if not wide or "touched_batches" in z.files:
+            return {k: z[k] for k in z.files} | dict(n=int(z["n"]), seconds=float(z["seconds"]))
     g, o = case["grid"], case["optics"]
     bk = backscatter_tally(case)
     mc = McConfig(n_photons=int(n), chunk=chunk, epsilon_ddis=eps, workers=workers, polarized=polarized,
-                  seed=int(seed), backscatter_class=bk)
+                  seed=int(seed), backscatter_class=bk, wide_classes=wide)
     t0 = time.perf_counter()
     run = dv.run_profile(g.r[0], o.alpha[0], o.omega[0], o.a_eq[0], o.kinds, case["phase"], case["instrument"],
                          mc, 0.1)
     dt = time.perf_counter() - t0
-    out = {k: run[k] for k in KEYS + (("backscatter_batches",) if bk else ())} | dict(
+    out = {k: run[k] for k in KEYS + (("backscatter_batches",) if bk else ()) + (("touched_batches",) if wide
+                                                                                 else ())} | dict(
         n=int(n), seconds=dt, eps=eps, seed=int(seed), workers=workers)
+    if wide:
+        out["wide_classes"] = np.array(wide)
     np.savez(f, **out)
     return out
 
@@ -76,8 +103,9 @@ def pool(levels):
         spike = np.where(total > 0, peak / total, 0.0)
     out = dict(batches=batches, events_batches=ev, spike=spike, n=int(n.sum()),
                seconds=float(sum(lv["seconds"] for lv in levels)), thresholds=levels[0]["thresholds"])
-    if all("backscatter_batches" in lv for lv in levels):
-        out["backscatter_batches"] = sum(wi * lv["backscatter_batches"] for wi, lv in zip(w, levels))
+    for k in ("backscatter_batches", "touched_batches"):
+        if all(k in lv for lv in levels):
+            out[k] = sum(wi * lv[k] for wi, lv in zip(w, levels))
     return out
 
 
@@ -135,6 +163,142 @@ def rule1c(st1, st2, mask, polarized=True):
     return ok, bool(sum_ok), worst / ts if n else 0.0
 
 
+# --- acceptance units (rule 1 on 15 m liquid bins and 60 m ice blocks; orders >= 2 populated) ---------------
+def acceptance_units(case):
+    """Units of rule 1: list of dict(cls, kind, bins). See the module docstring."""
+    o = case["optics"]
+    a = np.asarray(o.alpha)[0]
+    mask = eval_mask(case)
+    units = []
+    for j, kind in enumerate(o.kinds):
+        if kind == "molecular":
+            continue
+        present = a[:, j] > 0
+        if kind not in BLOCK_KINDS:
+            units += [dict(cls=j, kind=kind, bins=np.array([i])) for i in np.flatnonzero(present & mask)]
+            continue
+        idx = np.flatnonzero(present)
+        for seg in (np.split(idx, np.flatnonzero(np.diff(idx) != 1) + 1) if idx.size else []):
+            b = seg[mask[seg]]
+            if not b.size:
+                continue
+            if b[0] != seg[0]:                            # the layer top itself is not evaluated: align anyway
+                b = seg[(seg >= b[0]) & mask[seg]]
+            blocks = [b[k:k + BLOCK_BINS] for k in range(0, b.size, BLOCK_BINS)]
+            if len(blocks) > 1 and blocks[-1].size < BLOCK_BINS:
+                tail = blocks.pop()
+                blocks[-1] = np.concatenate([blocks[-1], tail])
+            units += [dict(cls=j, kind=kind, bins=blk) for blk in blocks]
+    return units
+
+
+def run_view(p):
+    """Arrays of one run (pooled levels or a summary half): batches (B, N, J, 3, 2), class-polarization
+    tallies (B, N, J, 2) in the split used for per-class values, spike (N,)."""
+    if "backscatter_batches" in p:
+        cp, split = p["backscatter_batches"].sum(axis=3), "backscatter"
+    else:
+        cp, split = p["batches"].sum(axis=3), "last"
+    return dict(batches=p["batches"], cp=cp, split=split, spike=p["spike"])
+
+
+def summary_runs(s):
+    """The two runs of a saved summary as run views."""
+    out = []
+    for i in (0, 1):
+        p = dict(batches=s[f"batches_{i}"], spike=s[f"spike_{i}"])
+        if f"backscatter_{i}" in s:
+            p["backscatter_batches"] = s[f"backscatter_{i}"]
+        out.append(run_view(p))
+    return out
+
+
+def unit_stats(rv, units, dr):
+    """Per unit: value (class tally x dr summed over the bins, batch mean), SE from per-batch unit totals,
+    delta and its SE, spike (largest single contribution in the unit over the class's unit total; the
+    contribution counts all classes, so this is conservative), orders >= 2 populated (class j,
+    last-collision tallies), and the per-batch totals vb (B,)."""
+    cp, b = rv["cp"], rv["batches"]
+    B = cp.shape[0]
+    tot_bin = b.sum(axis=(2, 3, 4)).mean(0)               # (N,) all classes
+    out = []
+    for u in units:
+        k, j = u["bins"], u["cls"]
+        v = (cp[:, k, j, :] * dr[k][None, :, None]).sum(axis=1)       # (B, 2)
+        vb = v.sum(axis=1)
+        m = float(vb.mean())
+        with np.errstate(divide="ignore", invalid="ignore"):
+            d_b = v[:, 1] / v[:, 0]
+            delta = float(v[:, 1].mean() / v[:, 0].mean())
+            tk = tot_bin[k] * dr[k]
+            spike = float(np.max(rv["spike"][k] * tk) / m) if m > 0 else np.inf
+        out.append(dict(value=m, se=float(vb.std(ddof=1) / np.sqrt(B)), delta=delta,
+                        se_delta=float(np.nanstd(d_b, ddof=1) / np.sqrt(B)), spike=spike,
+                        orders2=bool(b[:, k, j, 1:, :].sum() > 0), vb=vb, B=B))
+    return out
+
+
+def _zscore(diff, se, scale):
+    """|diff| / se; 0 if both vanish (to rounding), inf if only se does; NaN counts as failing."""
+    if not np.isfinite(diff) or not np.isfinite(se):
+        return np.inf
+    if se > 0:
+        return abs(diff) / se
+    return 0.0 if abs(diff) <= 1e-12 * abs(scale) else np.inf
+
+
+def rule1_units(st1, st2, polarized=True):
+    """Rule 1 per unit for the two runs of the epsilon pair: (a) SE criteria, (b) spike, orders >= 2 in
+    both runs, (c) agreement within t*(n units) combined SE (rule 3). Returns a dict of boolean arrays
+    (a, b, orders2, c, converged) and the worst |difference| / (t* SE)."""
+    n = len(st1)
+    if not n:
+        z = np.zeros(0, bool)
+        return dict(a=z, b=z, orders2=z, c=z, converged=z, worst=0.0)
+    B = st1[0]["B"]
+    ts = family_limit(n, B)
+    a, bb, o2, c, worst = [], [], [], [], 0.0
+    for u1, u2 in zip(st1, st2):
+        ok_a = all(u["se"] <= SE_BETA * u["value"] and (not polarized or u["se_delta"] <= SE_DELTA)
+                   for u in (u1, u2))
+        ok_b = all(u["spike"] <= SPIKE for u in (u1, u2))
+        r = _zscore(u1["value"] - u2["value"], np.hypot(u1["se"], u2["se"]), u1["value"])
+        if polarized:
+            r = max(r, _zscore(u1["delta"] - u2["delta"], np.hypot(u1["se_delta"], u2["se_delta"]), 1.0))
+        a.append(ok_a)
+        bb.append(ok_b)
+        o2.append(u1["orders2"] and u2["orders2"])
+        c.append(r <= ts)
+        worst = max(worst, r / ts)
+    a, bb, o2, c = (np.array(x, bool) for x in (a, bb, o2, c))
+    return dict(a=a, b=bb, orders2=o2, c=c, converged=a & bb & o2 & c, worst=float(worst))
+
+
+def bins_converged(units, conv, mask):
+    """Per evaluated bin (over `mask`): every unit that covers the bin is converged (bins covered by no
+    unit, e.g. clear-air bins inside the mask, count as converged only if no class is present)."""
+    ok = np.ones(mask.size, bool)
+    for u, cv in zip(units, conv):
+        ok[u["bins"]] &= bool(cv)
+    return ok[mask]
+
+
+def evaluate(case, runs, dr=None, polarized=True):
+    """Rule 1 on units for two run views (the epsilon pair), plus the tau <= 3 sum check (rule 3).
+    Returns dict(units, unit (per-unit results of rule1_units), stats (per run), sum_ok, converged_bins)."""
+    units = acceptance_units(case)
+    dr = np.asarray(case["grid"].dr[0]) if dr is None else dr
+    st = [unit_stats(rv, units, dr) for rv in runs]
+    res = rule1_units(st[0], st[1], polarized)
+    mask = eval_mask(case)
+    tb = [rv["batches"].sum(axis=(2, 3, 4)) for rv in runs]           # (B, N)
+    s1, s2 = tb[0][:, mask].sum(1), tb[1][:, mask].sum(1)
+    se_sum = np.hypot(s1.std(ddof=1), s2.std(ddof=1)) / np.sqrt(tb[0].shape[0])
+    sum_ok = bool(abs(s1.mean() - s2.mean()) <= 3 * se_sum)
+    return dict(units=units, unit=res, stats=st, sum_ok=sum_ok,
+                converged_bins=bins_converged(units, res["converged"], mask))
+
+
 def packets_needed(st, mask, n, polarized=True):
     """Packets for rule 1(a) by 1/sqrt(N) scaling of the worst evaluated bin (an estimate: batch SEs
     understate heavy-tailed errors at small N, §C.6.2)."""
@@ -163,15 +327,15 @@ def run_case(case, eps_pair, workers, n_start=16_000_000, log=print):
         for e in eps_pair:
             levels[e].append(run_level(case, e, size, seed_of("campaign", case["key"], e, k), workers))
         pooled = {e: pool(levels[e]) for e in eps_pair}
-        st = {e: stats(pooled[e], case["optics"].kinds) for e in eps_pair}
-        ab = [rule1ab(st[e], mask, pol) for e in eps_pair]
-        c_ok, sum_ok, worst = rule1c(st[eps_pair[0]], st[eps_pair[1]], mask, pol)
-        conv = ab[0][0] & ab[0][1] & ab[1][0] & ab[1][1] & c_ok
+        ev = evaluate(case, [run_view(pooled[e]) for e in eps_pair], polarized=pol)
+        uconv, sum_ok, worst = ev["unit"]["converged"], ev["sum_ok"], ev["unit"]["worst"]
+        conv = ev["converged_bins"]
         n_pooled = pooled[eps_pair[0]]["n"]
         secs = max(p["seconds"] for p in pooled.values())
-        log(f"  {case['name']}: level {k} pooled {n_pooled:.2e} per run, {secs:.0f} s; converged "
-            f"{int(conv.sum())}/{int(mask.sum())}; sum agreement {sum_ok}; worst/t* {worst:.2f}")
-        if conv.all() and sum_ok:
+        log(f"  {case['name']}: level {k} pooled {n_pooled:.2e} per run, {secs:.0f} s; units converged "
+            f"{int(uconv.sum())}/{uconv.size} (bins {int(conv.sum())}/{int(mask.sum())}); sum agreement "
+            f"{sum_ok}; worst/t* {worst:.2f}")
+        if uconv.all() and sum_ok:
             status = "converged"
             break
         spp = secs / n_pooled
@@ -181,7 +345,9 @@ def run_case(case, eps_pair, workers, n_start=16_000_000, log=print):
             break
         size, k = int(min(n_pooled, room)), k + 1
     out = dict(name=case["name"], key=case["key"], status=status, eps=np.array(eps_pair), mask=mask,
-               converged=conv, sum_ok=sum_ok, n_packets=n_pooled, seconds=np.array([pooled[e]["seconds"] for e in eps_pair]),
+               converged=conv, sum_ok=sum_ok, unit_converged=uconv, rule="units-2026-12-02",
+               unit_cls=np.array([u["cls"] for u in ev["units"]]),
+               unit_bins=np.array([",".join(map(str, u["bins"])) for u in ev["units"]]), n_packets=n_pooled, seconds=np.array([pooled[e]["seconds"] for e in eps_pair]),
                thresholds=pooled[eps_pair[0]]["thresholds"])
     for i, e in enumerate(eps_pair):
         out[f"batches_{i}"] = pooled[e]["batches"]
@@ -189,5 +355,9 @@ def run_case(case, eps_pair, workers, n_start=16_000_000, log=print):
         out[f"spike_{i}"] = pooled[e]["spike"]
         if "backscatter_batches" in pooled[e]:
             out[f"backscatter_{i}"] = pooled[e]["backscatter_batches"]
+        if "touched_batches" in pooled[e]:
+            out[f"touched_{i}"] = pooled[e]["touched_batches"]
+    if wide_tally(case):
+        out["wide_classes"] = np.array(wide_tally(case))
     np.savez(sfile, **out)
     return out

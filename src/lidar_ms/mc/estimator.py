@@ -57,11 +57,15 @@ def analyzer(d, pol_angle):
     return p, geo.double_angle(c, s)
 
 
-def local_estimate(p, med, tabs, layer, rho_fov, receiver, polarized=False, pol_angle=0.0, split=None):
+def local_estimate(p, med, tabs, layer, rho_fov, receiver, polarized=False, pol_angle=0.0, split=None,
+                   touch=None):
     """Contributions of the packets at their current collision.
 
     split : dict, optional. If given and the packets carry Sb, it receives "co" and "cross" (J', n): the
     contributions with S replaced by Sb[j'], summed over the collision classes (backscatter-class split).
+    touch : dict, optional. If given and the packets carry St (T13 tally), it receives "co" and "cross"
+    (J, n): the contributions with S replaced by St, i.e. the part carried by paths scattered at least once
+    by a wide-lobe class before this collision (the collision's own class is the index j).
 
     Returns
     -------
@@ -89,17 +93,33 @@ def local_estimate(p, med, tabs, layer, rho_fov, receiver, polarized=False, pol_
         S = geo.rotate_stokes(p["S"], c2, s2)
         pa, eta = analyzer(d, pol_angle)
         a2c, a2s = geo.analyzer_rotation(l_out, d, pa)
+    St = p.get("St") if touch is not None else None
+    if St is not None:
+        tco = np.zeros((J, layer.size))
+        tcx = np.zeros((J, layer.size)) if polarized else None
+        if polarized:
+            Str = geo.rotate_stokes(St, c2, s2)
     for j in range(J):
         sj = sig[:, j]
         if not np.any(sj > 0):
             continue
         if polarized:
-            out = geo.rotate_stokes(apply_matrix(tb.lookup(tabs.P, med.types[layer, j], i, f), S), a2c, a2s)
+            Pj = tb.lookup(tabs.P, med.types[layer, j], i, f)
+            out = geo.rotate_stokes(apply_matrix(Pj, S), a2c, a2s)
             q = out[1] if eta is None else eta[0] * out[1] + eta[1] * out[2]
             co[j] = base * sj * 0.5 * (out[0] + q)
             cross[j] = base * sj * 0.5 * (out[0] - q)
+            if St is not None:
+                out = geo.rotate_stokes(apply_matrix(Pj, Str), a2c, a2s)
+                q = out[1] if eta is None else eta[0] * out[1] + eta[1] * out[2]
+                tco[j] = base * sj * 0.5 * (out[0] + q)
+                tcx[j] = base * sj * 0.5 * (out[0] - q)
         else:
             co[j] = base * sj * tb.lookup(tabs.P[0], med.types[layer, j], i, f)
+    if St is not None:
+        if not polarized:
+            tco = co * St[0][None, :]
+        touch["co"], touch["cross"] = tco, tcx
     if split is not None and "Sb" in p:
         Sb = p["Sb"]
         if polarized:

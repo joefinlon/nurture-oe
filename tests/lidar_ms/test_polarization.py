@@ -10,7 +10,9 @@ from lidar_ms.constants import FLAG_BITS
 from msref import FROZEN_DIR, REF_DIR
 
 HALO = Instrument.from_full_angles(532e-9, 0.8e-3, 1.0e-3)
-PVC = SolverConfig(solver="pvc")
+PVC = SolverConfig(solver="pvc")                            # default closure: C2 (from 2026-12-02, [D26])
+C1 = SolverConfig(solver="pvc", closure="hu")
+AUTO = SolverConfig(solver="pvc", closure="auto")
 X_DROP = 10.0 * (np.arange(301) / 300.0) ** 2              # gamma / Theta
 SPHERE = NearBackscatter("gamma_over_theta", X_DROP, p_droplet(X_DROP), np.zeros(X_DROP.size))
 X_ICE = np.linspace(0.0, 0.5, 501)                          # gamma, rad
@@ -52,8 +54,9 @@ def test_k1_c1_identity():
 
 
 def test_k2_c1_halo_liquid_30():
+    """K2 freezes C1 (now a diagnostic, selected explicitly); unchanged by the C2 default."""
     c = case("halo_liquid_30")
-    out = simulate(c.grid, c.instrument, c.optics, PVC)
+    out = simulate(c.grid, c.instrument, c.optics, C1)
     assert list(out.closure_used) == ["hu"]
     cl = np.flatnonzero(c.optics.alpha[0, :, 0] > 0)
     with np.errstate(invalid="ignore"):
@@ -80,21 +83,40 @@ def test_k3_c1_under_ice():
 
 
 def test_k3_auto_selection():
+    """The v1.14 rule, kept as closure="auto" (not the default since 2026-12-02)."""
     c, opt = ice_over_liquid()
     tables = {"droplet": SPHERE, "isotropic": ice_table(0.4)}
-    with_t = simulate(c.grid, c.instrument, opt, PVC, near=tables)
-    without = simulate(c.grid, c.instrument, opt, PVC)
+    with_t = simulate(c.grid, c.instrument, opt, AUTO, near=tables)
+    without = simulate(c.grid, c.instrument, opt, AUTO)
     assert list(with_t.closure_used) == ["near_backscatter"]
     assert list(without.closure_used) == ["hu"]
     liq = opt.alpha[0, :, 0] > 0
     assert np.all(without.flags[0, liq] & (1 << FLAG_BITS["C1_UNDER_OTHER_LOBE"]))
     assert not np.any(with_t.flags[0] & (1 << FLAG_BITS["C1_UNDER_OTHER_LOBE"]))
     # liquid only -> C1; no liquid and no tables -> single-scatter split
-    assert list(simulate(*case_parts("halo_liquid_30"), PVC).closure_used) == ["hu"]
+    assert list(simulate(*case_parts("halo_liquid_30"), AUTO).closure_used) == ["hu"]
     noliq = opt.replace(alpha=opt.alpha * np.array([0, 1, 1, 1]), beta=opt.beta * np.array([0, 1, 1, 1]))
-    assert list(simulate(c.grid, c.instrument, noliq, PVC).closure_used) == ["none"]
-    assert list(simulate(c.grid, c.instrument, noliq, PVC, near={"isotropic": ice_table(0.4)}).closure_used) \
+    assert list(simulate(c.grid, c.instrument, noliq, AUTO).closure_used) == ["none"]
+    assert list(simulate(c.grid, c.instrument, noliq, AUTO, near={"isotropic": ice_table(0.4)}).closure_used) \
         == ["near_backscatter"]
+
+
+def test_default_closure_is_c2():
+    """[D26] amended 2026-12-02: C2 for every profile type; without any near-180 table the split is the
+    single-scatter one and closure_used says "none" (C1 is never substituted)."""
+    assert SolverConfig().closure == "near_backscatter"
+    c, opt = ice_over_liquid()
+    tables = {"droplet": SPHERE, "isotropic": ice_table(0.4)}
+    explicit = simulate(c.grid, c.instrument, opt, SolverConfig(solver="pvc", closure="near_backscatter"), near=tables)
+    default = simulate(c.grid, c.instrument, opt, PVC, near=tables)
+    assert list(default.closure_used) == ["near_backscatter"]
+    np.testing.assert_array_equal(default.beta_perp, explicit.beta_perp)
+    liq_only = simulate(*case_parts("halo_liquid_30"), PVC, near={"droplet": SPHERE})
+    assert list(liq_only.closure_used) == ["near_backscatter"]
+    bare = simulate(*case_parts("halo_liquid_30"), PVC)
+    assert list(bare.closure_used) == ["none"]
+    np.testing.assert_allclose(bare.beta_perp[0, :, 0], 0.0, atol=0.0)       # droplets: delta_j = 0
+    assert not bare.flags.any()
 
 
 def case_parts(name):
@@ -207,6 +229,9 @@ def _liquid(segs, n=200, r0=9000.0, desc=("droplet",), a_eq=8e-6, extra=None):
         alpha=a, omega=np.ones(sh), g=np.full(sh, 0.85), a_eq=ae, beta=b, delta=d)
 
 
+PATH = SolverConfig(solver="pvc", closure="none", lobe_path_tau_min=0.1)   # 0.1: a test value, not a default
+
+
 def _flags(grid, opt, config=PVC, near=None, inst=HALO):
     return int(np.bitwise_or.reduce(simulate(grid, inst, opt, config, near=near).flags[0]))
 
@@ -217,16 +242,21 @@ def _k6_cases():
     short = NearBackscatter("gamma", np.linspace(0, 0.005, 11), 0.7 * p_yang(np.linspace(0, 0.005, 11)),
                             0.3 * p_yang(np.linspace(0, 0.005, 11)))
     none = SolverConfig(solver="pvc", closure="none")
+    del spike                                     # bit 2 was C1_NEGATIVE until 2026-12-02 ([O41] closed)
     return {
         # p > 1 away from pi drives A_s below 0.144 (not reachable with closed-form descriptors)
-        "C1_DELTA_RANGE": lambda: _flags(*_liquid([(0, (20, 40, 0.03))], desc=("table",)), near={"c0": rise}),
-        "C1_SMALL_FOOTPRINT": lambda: _flags(*_liquid([(0, (20, 40, 0.03))], r0=1700.0)),
-        # second liquid layer whose near-180 spike makes F ~ 0: local single-scatter fraction ~ 1
-        "C1_NEGATIVE": lambda: _flags(*_liquid([(0, (10, 20, 0.03)), (1, (140, 150, 0.03))],
-                                               desc=("droplet", "table"), n=260), near={"c1": spike}),
+        # C1 bits (0, 1, 3) are diagnostics from 2026-12-02: raised where C1 is selected or diagnosed
+        "C1_DELTA_RANGE": lambda: _flags(*_liquid([(0, (20, 40, 0.03))], desc=("table",)), config=C1,
+                                         near={"c0": rise}),
+        "C1_SMALL_FOOTPRINT": lambda: _flags(*_liquid([(0, (20, 40, 0.03))], r0=1700.0), config=C1),
+        # liquid (8 um, Theta 21 mrad) above ice (100 um, 1.7 mrad), never in one bin (so not bit 4);
+        # both above tau_min = 0.1 on the path to the ice bins
+        "LOBE_SCALE_PATH": lambda: _flags(*_liquid([(0, (20, 40, 0.005)), (1, (40, 60, 0.001))],
+                                                   desc=("droplet", "isotropic"), extra=["liquid", "ice"],
+                                                   a_eq=np.array([8e-6, 100e-6, 1e-5])), config=PATH),
         "C1_UNDER_OTHER_LOBE": lambda: _flags(*_liquid([(0, (40, 60, 0.03)), (1, (10, 30, 0.001))],
                                                        desc=("droplet", "isotropic"), extra=["liquid", "ice"],
-                                                       a_eq=np.array([8e-6, 50e-6, 1e-5]))),
+                                                       a_eq=np.array([8e-6, 50e-6, 1e-5])), config=C1),
         "LOBE_MIXTURE": lambda: _flags(*_liquid([(0, (20, 40, 0.005)), (1, (20, 40, 0.001))],
                                                 desc=("droplet", "isotropic"), extra=["liquid", "ice"],
                                                 a_eq=np.array([8e-6, 100e-6, 1e-5])), config=none),
@@ -245,6 +275,47 @@ def test_k6_each_flag_alone(name):
 def test_k6_clean_case_raises_nothing():
     c = case("halo_liquid_30")
     assert not simulate(c.grid, c.instrument, c.optics, PVC).flags.any()
+    assert not simulate(c.grid, c.instrument, c.optics, PATH).flags.any()
+
+
+def _two_layers(top, bottom, a_top, a_bottom, n=200):
+    """Class 0 in bins `top`, class 1 in bins `bottom` (each (i0, i1, alpha)), liquid/ice kinds."""
+    return _liquid([(0, top), (1, bottom)], n=n, desc=("droplet", "isotropic"), extra=["liquid", "ice"],
+                   a_eq=np.array([a_top, a_bottom, 1e-5]))
+
+
+def test_k6_lobe_scale_path_details():
+    """Bit 2: raised from the first bin where both classes exceed tau_min on the path (bin included) to the
+    end of the profile, in either order; not raised without a threshold (no default value, [O43]), when one
+    class stays below it, or when the lobe widths differ by a factor of 3 or less."""
+    bit2 = 1 << FLAG_BITS["LOBE_SCALE_PATH"]
+    g, o = _two_layers((20, 40, 0.005), (40, 60, 0.001), 8e-6, 100e-6)
+    f = simulate(g, HALO, o, PATH).flags[0] & bit2
+    first = np.flatnonzero(f)[0]
+    assert first > 40 and np.all(f[first:]) and not np.any(f[:first])
+    tau_ice = np.cumsum(o.alpha[0, :, 1] * 15.0)
+    assert tau_ice[first] > 0.1 >= tau_ice[first - 1]
+    assert not np.any(simulate(g, HALO, o, PVC).flags[0] & bit2)                     # None: off
+    strict = SolverConfig(solver="pvc", closure="none", lobe_path_tau_min=0.5)        # ice tau 0.3 < 0.5
+    assert not np.any(simulate(g, HALO, o, strict).flags[0] & bit2)
+    g2, o2 = _two_layers((20, 40, 0.001), (40, 60, 0.005), 100e-6, 8e-6)              # ice above liquid
+    f2 = simulate(g2, HALO, o2, PATH).flags[0] & bit2
+    assert np.flatnonzero(f2)[0] > 40 and not np.any(f2[:41])
+    g3, o3 = _two_layers((20, 40, 0.005), (40, 60, 0.005), 8e-6, 20e-6)               # ratio 2.5
+    assert not np.any(simulate(g3, HALO, o3, PATH).flags[0] & bit2)
+    with pytest.raises(ValueError):
+        SolverConfig(lobe_path_tau_min=-1.0)
+
+
+def test_k6_diagnose_closures_returns_c1_bits():
+    c, opt = ice_over_liquid()
+    tables = {"droplet": SPHERE, "isotropic": ice_table(0.4)}
+    bit3 = 1 << FLAG_BITS["C1_UNDER_OTHER_LOBE"]
+    plain = simulate(c.grid, c.instrument, opt, PVC, near=tables)
+    diag = simulate(c.grid, c.instrument, opt, SolverConfig(solver="pvc", diagnose_closures=True), near=tables)
+    liq = opt.alpha[0, :, 0] > 0
+    assert not np.any(plain.flags[0] & bit3) and np.all(diag.flags[0, liq] & bit3)
+    np.testing.assert_array_equal(plain.beta_perp, diag.beta_perp)
 
 
 # --- J4 ----------------------------------------------------------------------------------------------

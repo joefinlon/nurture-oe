@@ -35,7 +35,7 @@ YANG_GAMMA0 = 0.038                    # rad
 # --- closures (§C.2.6) -------------------------------------------------------------------------
 C1_DELTA_ACC_MAX = 0.45                # validity of Hu (2007) closed form
 C1_MIN_FOOTPRINT = 3.0                 # m, Hu et al. (2006) reduced accuracy below this footprint
-LOBE_MIXTURE_RATIO = 3.0               # flag bit 4
+LOBE_MIXTURE_RATIO = 3.0               # flag bits 2 (on the path) and 4 (in the bin): Theta ratio
 TABLE_TAIL_WEIGHT = 1e-3               # flag bit 5
 DELTA_TABLE_MISMATCH = 0.02            # NearBackscatter warning
 EXTINGUISHED_TU = 1e-12                # flag bit 6
@@ -51,7 +51,7 @@ COMPLEX_STEP = 1e-30
 FLAG_BITS = {
     "C1_DELTA_RANGE": 0,
     "C1_SMALL_FOOTPRINT": 1,
-    "C1_NEGATIVE": 2,
+    "LOBE_SCALE_PATH": 2,              # was C1_NEGATIVE until 2026-12-02 ([O41] closed; §C.3.3)
     "C1_UNDER_OTHER_LOBE": 3,
     "LOBE_MIXTURE": 4,
     "TABLE_EXTRAPOLATED": 5,

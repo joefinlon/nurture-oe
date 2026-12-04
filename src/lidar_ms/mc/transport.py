@@ -5,8 +5,10 @@ Packets are a structure of arrays (a dict): x, u, e (3, n); W, L (n,); order (n,
 polarized mode, None in scalar mode; nl (T, n) int, the number of large-angle events so far, one row per
 threshold of the wide-angle tally (§C.2.7 rule 5); optionally Sb (J, K, n), the packet's Stokes vector
 (K = 4; scalar mode: K = 1, the intensity share) split by the class of its last large-angle event, so that
-sum_j Sb[j] = S (backscatter-class tally, McConfig.backscatter_class). Pure functions of arrays; the random
-generator is passed in.
+sum_j Sb[j] = S (backscatter-class tally, McConfig.backscatter_class); optionally St (K, n), the part of the
+Stokes vector (scalar mode: K = 1, the intensity share) carried by paths scattered at least once by a
+wide-lobe class (T13 tally, McConfig.wide_classes). Pure functions of arrays; the random generator is passed
+in.
 """
 import numpy as np
 
@@ -17,7 +19,7 @@ HORIZONTAL = 1e-9            # |u_z| below this: path from tau / alpha (§C.2.7)
 ROULETTE_SURVIVAL = 0.1
 
 
-def launch(n, rho_tr, rng, polarized=False, pol_angle=0.0, n_thresholds=0, n_classes=0):
+def launch(n, rho_tr, rng, polarized=False, pol_angle=0.0, n_thresholds=0, n_classes=0, touch=False):
     """n packets at the origin. u ~ (theta_x, theta_y, 1), theta_x, theta_y ~ N(0, rho_tr^2 / 2);
     e = x-hat projected perpendicular to u; S = (1, cos 2chi, sin 2chi, 0) with chi = pol_angle;
     nl = 0 for each of n_thresholds large-angle thresholds; with n_classes > 0, Sb = 0 (J, K, n) (undefined
@@ -35,6 +37,8 @@ def launch(n, rho_tr, rng, polarized=False, pol_angle=0.0, n_thresholds=0, n_cla
              nl=np.zeros((int(n_thresholds), n), np.int64))
     if n_classes:
         p["Sb"] = np.zeros((int(n_classes), 4 if polarized else 1, n))
+    if touch:
+        p["St"] = np.zeros((4 if polarized else 1, n))       # nothing scattered yet: nothing touched
     return p
 
 
@@ -92,7 +96,20 @@ def apply_matrix(P, S):
                      P33 * S[2] + P34 * S[3], -P34 * S[2] + P44 * S[3]])
 
 
-def redirect(p, med, tabs, layer, d, epsilon, rng, polarized=False, thresholds=None):
+def wide_mixture(med, tabs, layer, i, f, polarized, wide):
+    """sum over the wide-lobe classes of sigma_j P_j / sigma at (i, f): (6, n) or (1, n)."""
+    sig = med.sigma[layer]
+    tot = sig.sum(axis=1)
+    rows = tabs.P if polarized else tabs.P[:1]
+    acc = np.zeros((rows.shape[0], layer.size))
+    for j in wide:
+        if j >= sig.shape[1] or not np.any(sig[:, j] > 0):
+            continue
+        acc += sig[:, j] * tb.lookup(rows, med.types[layer, j], i, f)
+    return acc / np.where(tot > 0, tot, 1.0)
+
+
+def redirect(p, med, tabs, layer, d, epsilon, rng, polarized=False, thresholds=None, wide=()):
     """Implicit capture and new direction with DDIS (§C.2.7). Returns (packets, w).
 
     thresholds : (T,) scattering angles [rad], optional. Row t of the packet counter nl is raised by one
@@ -109,6 +126,11 @@ def redirect(p, med, tabs, layer, d, epsilon, rng, polarized=False, thresholds=N
     otherwise class j ~ alpha_j omega_j and theta ~ P11_j about u. In both branches
     w = p_mix(mu) / ((1 - eps) p_mix(mu) + eps p_ddis(mu')); in polarized mode
     S <- P_mix(mu) L(psi) S / p_mix(mu), W <- W w S_I, S <- S / S_I.
+
+    If the packets carry St (T13 tally), the touched part follows St <- [P_mix L St + P_wide L (S - St)] /
+    p_mix, with P_wide = sum over the wide-lobe classes `wide` of sigma_j P_j / sigma (the untouched part
+    scattered by a wide class becomes touched), and is divided by S_I like S; scalar mode: the share t <-
+    [p_mix t + p_wide (1 - t)] / p_mix. No random numbers are drawn, so every other tally is unchanged.
     """
     n = layer.size
     u, e = p["u"], p["e"]
@@ -146,23 +168,35 @@ def redirect(p, med, tabs, layer, d, epsilon, rng, polarized=False, thresholds=N
     if thresholds is not None and nl is not None and len(thresholds):
         nl = nl + (th[None, :] > np.asarray(thresholds, float)[:, None])
     S = p["S"]
+    St = p.get("St")
+    if St is not None:
+        Pw = wide_mixture(med, tabs, layer, i, f, polarized, wide)
     Sb = p.get("Sb")
     if Sb is not None:
         large = th > float(np.asarray(thresholds, float)[0])
     if polarized:
         Sr = geo.rotate_stokes(S, c2, s2)
+        if St is not None:
+            Str = geo.rotate_stokes(St, c2, s2)
+            St = (apply_matrix(Pm, Str) + apply_matrix(Pw, Sr - Str)) / p_mix
         S = apply_matrix(Pm, Sr) / p_mix
         s_i = S[0]
         W = W * np.maximum(s_i, 0.0)                         # S_I = 0: fully blocked (e.g. Rayleigh at 90 deg)
         pos = s_i > 0
         S = np.where(pos, S / np.where(pos, s_i, 1.0), np.array([1.0, 0.0, 0.0, 0.0])[:, None])
+        if St is not None:
+            St = np.where(pos, St / np.where(pos, s_i, 1.0), 0.0)
         if Sb is not None:
             Sb = np.stack([apply_matrix(Pm, geo.rotate_stokes(Sb[j], c2, s2)) / p_mix for j in range(Sb.shape[0])])
             Sb = _reset_split(Sb, large, sig, tot, p_mix, tabs, med, layer, i, f, Sr)
             Sb = np.where(pos, Sb / np.where(pos, s_i, 1.0), 0.0)
     elif Sb is not None:
         Sb = _reset_split(Sb, large, sig, tot, p_mix, tabs, med, layer, i, f, None)
+    if St is not None and not polarized:
+        St = (p_mix * St + Pw[:1] * (1.0 - St)) / p_mix
     out = dict(p, u=v, e=l_out, W=W, S=S)
+    if St is not None:
+        out["St"] = St
     if Sb is not None:
         out["Sb"] = Sb
     if nl is not None:

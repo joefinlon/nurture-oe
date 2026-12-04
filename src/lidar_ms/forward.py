@@ -93,6 +93,7 @@ def solve(r, opt, kinds, descriptors, instrument, config, near=None, near_index=
     part = np.array([k != "molecular" for k in kinds])
     lobe = mixing.lobe_mask(theta2, part, config.theta_max, all_particulate=is_compat)
     flags = np.where(np.real(tu[:-1]) < EXTINGUISHED_TU, flag("EXTINGUISHED"), 0).astype(np.uint16)
+    flags |= lobe_path_flags(alpha, theta2, lobe, dr, config.lobe_path_tau_min)
 
     if config.solver == "single":
         beta_ms = beta_ss
@@ -214,6 +215,32 @@ def near_tables(near, kinds, names):
     return tables
 
 
+def lobe_path_flags(alpha, theta2, lobe, dr, tau_min):
+    """Flag bit 2 (LOBE_SCALE_PATH, §C.3.3), (N, B).
+
+    Raised in bin i when two or more lobe-forming classes lie on the path from the top of the profile to
+    bin i (included), each with one-way optical depth above `tau_min` on that path, and the ratio of their
+    lobe widths exceeds 3 (LOBE_MIXTURE_RATIO, as bit 4). A class's lobe width on the path is the
+    extinction-weighted RMS of Theta_j over the path, sqrt(sum alpha_j Theta_j^2 dr / sum alpha_j dr), the
+    second-moment rule of (C.1). `tau_min` is [OPEN O43] and has no default: None disables the bit. In the
+    retrieval the flag is computed from the observed phase mask or the first guess and frozen (§C.3.3, S2);
+    here it is a property of the profile that is passed in.
+    """
+    N, J, B = alpha.shape
+    if tau_min is None:
+        return np.zeros((N, B), np.uint16)
+    a = np.where(lobe, np.real(alpha), 0.0)
+    th2 = np.where(lobe, np.real(np.where(lobe, theta2, 0.0)), 0.0)
+    tau = np.cumsum(a * np.real(dr)[:, None, :], axis=0)                       # (N, J, B)
+    q = np.cumsum(a * th2 * np.real(dr)[:, None, :], axis=0)
+    qual = tau > float(tau_min)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        th = np.sqrt(np.where(qual, q / np.where(qual, tau, 1.0), np.nan))
+        ratio = np.nanmax(np.where(qual, th, -np.inf), axis=1) / np.nanmin(np.where(qual, th, np.inf), axis=1)
+    hit = (qual.sum(axis=1) >= 2) & (ratio > LOBE_MIXTURE_RATIO)
+    return np.where(hit, flag("LOBE_SCALE_PATH"), 0).astype(np.uint16)
+
+
 def pvc_flags(alpha, theta2, lobe, tail, descriptors, Mt):
     """Flag bits 4 (LOBE_MIXTURE) and 5 (TABLE_EXTRAPOLATED), (N, B)."""
     present = lobe & (np.real(alpha) > 0)
@@ -287,6 +314,9 @@ def simulate_mc(r, instrument, optics, config, phase, P) -> Returns:
     alpha = to_bin_major(optics.alpha)
     _, tu, _ = single(alpha.sum(axis=1), to_bin_major(optics.beta), dr)
     flags = np.where(tu[:-1] < EXTINGUISHED_TU, flag("EXTINGUISHED"), 0).astype(np.uint16)
+    theta2 = mixing.lobe_variance(to_bin_major(optics.a_eq), instrument.wavelength)
+    lobe = mixing.lobe_mask(theta2, np.array([k != "molecular" for k in optics.kinds]), config.theta_max)
+    flags |= lobe_path_flags(alpha, theta2, lobe, dr, config.lobe_path_tau_min)
     total = out["beta_par"] + out["beta_perp"]
     tau_mid = np.cumsum(alpha.sum(axis=1) * dr, axis=0) - 0.5 * alpha.sum(axis=1) * dr
     spike = np.where(tau_mid <= 3.0, out["spike"], 0.0)
@@ -331,5 +361,5 @@ def _diag(d, P, f):
 
 def _config_dict(config):
     d = asdict(config)
-    d["mc"] = dict(d["mc"])
+    d["mc"] = dict(d["mc"], wide_classes=list(d["mc"]["wide_classes"]))     # as JSON stores it
     return d

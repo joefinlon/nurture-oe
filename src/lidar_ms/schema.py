@@ -347,12 +347,18 @@ class PhaseTables:
 # --------------------------------------------------------------------------------------------
 @dataclass(frozen=True)
 class McConfig:
-    """Monte Carlo settings (§C.2.7)."""
+    """Monte Carlo settings (§C.2.7).
+
+    The defaults (epsilon_ddis 0.25, 1e7 packets; 0.25 from 2026-12-02 [DECISION D33], was 0.1) are **not
+    reference-grade**: any `mc` result used as evidence must meet the acceptance rules of §C.2.7 (packet
+    ladder to rule 1, the epsilon pair 0.25/0.5 with different seeds, family-wise agreement, populated
+    orders >= 2 in cloud).
+    """
 
     n_photons: int = 10_000_000
     n_batches: int = 20
     chunk: int = 200_000
-    epsilon_ddis: float = 0.1
+    epsilon_ddis: float = 0.25
     w_roulette: float = 1e-3
     max_order: int = 500
     polarized: bool = True
@@ -360,6 +366,8 @@ class McConfig:
     workers: int = 1
     theta_wide_check: float = 0.3      # second large-angle threshold of the wide-angle tally [rad] (§C.2.7 rule 5)
     backscatter_class: bool = False    # also tally by the class of the last large-angle event (driver.run_profile)
+    wide_classes: tuple = ()           # T13 (M12c): class indices counted as wide-lobe; the tally splits each
+    #                                    contribution into never scattered by them / touched; () = off
 
     def __post_init__(self):
         if not 0 < self.theta_wide_check < np.pi:
@@ -373,6 +381,10 @@ class McConfig:
             raise ValueError("McConfig.epsilon_ddis must lie in [0, 1)")
         if not 0 < self.w_roulette < 1:
             raise ValueError("McConfig.w_roulette must lie in (0, 1)")
+        wc = tuple(self.wide_classes)
+        if any((not isinstance(j, (int, np.integer))) or j < 0 for j in wc) or len(set(wc)) != len(wc):
+            raise ValueError("McConfig.wide_classes must be distinct non-negative class indices")
+        object.__setattr__(self, "wide_classes", tuple(int(j) for j in wc))
 
 
 @dataclass(frozen=True)
@@ -380,9 +392,11 @@ class SolverConfig:
     """Solver selection and switches (§C.3.3)."""
 
     solver: str = "pvc"
-    closure: str = "auto"
+    closure: str = "near_backscatter"          # C2 for every profile from 2026-12-02 [DECISION D26]; was "auto"
     diagnose_closures: bool = False
     theta_max: float = THETA_MAX_DEFAULT
+    lobe_path_tau_min: Optional[float] = None  # flag bit 2 (LOBE_SCALE_PATH): minimum one-way optical depth of
+    #                                            each class on the path [OPEN O43]; no default value, None = off
     n_out: Optional[int] = None
     wide_coarsen: int = 1
     delta_wide: float = 1.0
@@ -396,6 +410,8 @@ class SolverConfig:
             raise ValueError(f"closure must be one of {CLOSURES}")
         if not self.theta_max > 0:
             raise ValueError("theta_max must be > 0")
+        if self.lobe_path_tau_min is not None and not float(self.lobe_path_tau_min) >= 0:
+            raise ValueError("lobe_path_tau_min must be None or >= 0")
         if self.n_out is not None and int(self.n_out) < 1:
             raise ValueError("n_out must be None or >= 1")
         if int(self.wide_coarsen) < 1 or int(self.wide_coarsen) != self.wide_coarsen:

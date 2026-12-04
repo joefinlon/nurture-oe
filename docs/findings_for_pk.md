@@ -594,3 +594,61 @@ Finding: In the 67 cases where `tdts` runs (ωg ≥ ½: liquid, TAMU ice, one la
 
 Liquid alone: `pvc` coded −7.51 / 7.73 %; paper with `tdts` −4.32 / 5.45 %.
 Impact: Handoff decisions 2.1 (`tdts` at HALO) and 2.4 (Dep10) can be taken independently. **Decision not taken:** `tdts` at HALO.
+
+### 2026-12-04 — M12c T1: `pvc` against the `mc` one-event class, and `tdts` β_w against the `mc` wide-angle class, by range (liquid set)
+Type: fact
+Refs: O45  Source: `scripts/lidar_ms_m12c_analyses.py` (t1) → `docs/reports/lidar_ms_m12c_analyses.json` (`t1`), `lidar_ms_m12c_t1_t3.csv`
+Finding: 48 liquid cases, 840 converged bins at τ ≤ 3 (amended rule 1). `pvc` (C2, Dep10 as coded) against the one-event class (exactly one large-angle event, > 0.1 rad: the light `pvc` models), median at τ 0–0.5 / 2–3:
+
+| Range | `pvc` / one-event − 1 | `tdts` β_w / `mc` wide-angle class (≥ 2 events) | Wide-angle share of total |
+|---|---|---|---|
+| 3 km | +0.5 % / −16.1 % | 0.49 / 0.46 | 0.6 % / 1.4 % |
+| 6 km | +1.0 % / −11.4 % | 0.27 / 0.53 | 1.1 % / 3.0 % |
+| 9 km | +1.1 % / −5.8 % | 0.21 / 0.53 | 1.5 % / 4.4 % |
+| 12 km | +1.1 % / −4.7 % | 0.20 / 0.49 | 2.0 % / 5.9 % |
+
+The `pvc` deficit grows with depth and shrinks with range, by 5.6 points per e-fold of αRρ_fov. That is the regime where Dep10 acts (T9: liq_*_R3km). `tdts` reproduces about half of the `mc` wide-angle class at depth at every range. The log-log slope of the ratio against αRρ_fov is −0.03, so the footprint dependence is about right. Near cloud top, at long range, `tdts` gives 0.2–0.3 of `mc`. The 90th percentile of the wide-angle share reaches 23 % (12 km, τ 2–3).
+Impact: For handoff decision 2.1 (`tdts` at HALO): its footprint scaling is consistent with `mc`, but its level is about half of the `mc` wide-angle class. **Decision not taken:** `tdts` at HALO.
+
+### 2026-12-04 — M12c T3: δ of the `mc` wide-angle class is 0.39 at HALO; `tdts` with δ_w = 1 raises the δ bias
+Type: fact
+Refs: O45, D34  Source: `scripts/lidar_ms_m12c_analyses.py` (t3) → `lidar_ms_m12c_analyses.json` (`t3`), `lidar_ms_m12c_t1_t3.csv`
+Finding: In the liquid set (840 bins), the linear depolarization ratio of the `mc` wide-angle class (≥ 2 large-angle events at 0.1 rad) has a median of 0.39 (10–90 %: 0.35–0.46), the same in every τ cell. The total `mc` δ rises from 0.033 (τ 0–0.5) to 0.155 (τ 2–3). Against `mc`, the δ bias of `pvc` (C2) is +0.006, +0.024, +0.041 and +0.055 in the four τ cells (mean +0.035). With `pvc+tdts` at the default δ_w = 1.0 (H2) it is +0.009, +0.029, +0.049 and +0.071 (mean +0.044).
+Impact: H2 at HALO: δ_w = 1 makes the δ rows worse. A δ_w near 0.39 would be a value chosen from `mc`, i.e. tuning `[D34]`. **Decision not taken:** δ_w. The C2 overestimate of δ in liquid (up to +0.055 at τ 2–3) belongs in the δ rows of S_MS.
+
+### 2026-12-04 — M12c T4: windowed `tdts` is exact only with a one-bin margin above cloud top and no extinction above the window
+Type: conflict-with-PK
+Refs: O45  Source: `scripts/lidar_ms_m12c_analyses.py` (t4) → `lidar_ms_m12c_analyses.json` (`t4`), `lidar_ms_m12c_t4.csv`; appendix C §C.2.5 "HALO use" (ii)
+Finding: §C.2.5 (ii) says that running `tdts` on a window from the first cloud top to the last row is exact for those rows. As coded it is not. The window was compared with the full profile on 49 liquid and layered cases and the M13 845-bin benchmark profile:
+- **One-bin margin, no extinction above the window:** identical to ≤ 4e-14.
+- **Window starting at the first cloudy bin:** differs by up to 1.1 % (lay_two_liquid), even with no extinction above. The first bin's boundary differs.
+- **With the clear-air (molecular) column above:** the windowed β_w is high by exp(2τ_above) at cloud top (+10 % for the benchmark's one-way τ_above = 0.048). The excess decays with depth (to +6 %), so no single transmission factor corrects it (residual ≤ 5 %). The same factor applies to every row of `pvc`.
+Jacobian (`jvp`, 300 tangents, `pvc+tdts`, all bins cloudy) on windows of 20, 40, 100 and 250 bins: 0.021, 0.067, 0.37 and 2.4 s at `wide_coarsen` 1; 0.009, 0.026, 0.12 and 0.61 s at 2. Gate3 (0.5 s) is met up to about 100 bins at 1 and about 200 at 2.
+Impact: If `tdts` is ever used at HALO with a window, the window must start at least one bin above the first cloudy bin. The column above the window must then either be carried (for example by a transmission and source treatment that is exact for it) or its error accepted: ≈ 2τ_above of β_w at cloud top, i.e. ≈ 2τ_above × wide share (≲ 0.5 %) of total β. The §C.2.5 (ii) statement needs amending. No code was changed: `tdts` is not adopted at HALO.
+
+### 2026-12-04 — M12c T7: in ice, C2 δ is within 0.004 of single-scatter δ_j; the `mc` split decides the comparison
+Type: fact
+Refs: D26, O33  Source: `scripts/lidar_ms_m12c_analyses.py` (t7) → `lidar_ms_m12c_analyses.json` (`t7`), `lidar_ms_m12c_t7.csv`
+Finding: 4146 converged ice bins (32 cases). Single-layer ice (synthetic and TAMU, last-collision split only): `mc` δ of the ice class is below single-scatter δ_j by +0.025 on average (max 0.117), and below C2 by +0.024. C2 is closer in 67 % of bins, but only by 0.001 on average. In the layered and mixed sets, `mc` has the backscatter-class split, and both δ_j and C2 are within 0.0005 (layered) and 0.003 (mixed) of `mc`. The large single-layer offset is therefore the last-collision split, which books air-backscattered light later forward-scattered by ice as ice; it is not ice depolarization.
+Impact: In ice, C2 adds at most 0.004 in δ over single-scatter δ_j. M12a's ice δ comparisons that used the last-collision split overstate the closure error. T11 (session B, `backscatter_class` on) gives the clean single-layer comparison.
+
+### 2026-12-04 — M12c T10a: TAMU forward energy is diffraction of the projected areas; Asm4's Gaussian lobe misplaces it, with or without size dispersion
+Type: fact
+Refs: O43, G20  Source: `scripts/lidar_ms_m12c_analyses.py` (t10a) → `lidar_ms_m12c_analyses.json` (`t10a`), `lidar_ms_m12c_t10a.csv`
+Finding: E(≤x), the share of scattered energy within x of forward, for Θ = λ/(πa), 2Θ and 0.1 rad. Three habits × a = 20, 50 µm, exponential PSD in D_max:
+- **TAMU:** 0.354–0.377, 0.430–0.440, 0.515–0.561.
+- **Fraunhofer diffraction of the TAMU projected areas** (Airy per size, half the energy): 0.369–0.381, 0.436–0.442, 0.490–0.496.
+- **Asm4, monodisperse** (Gaussian lobe of 1/e half-width Θ, half the energy): 0.316, 0.491, 0.501.
+- **Asm4, polydisperse** (one lobe per size, Θ_D = λ/(πa_D), same weights): 0.408–0.421, 0.479–0.482, 0.501.
+Diffraction matches TAMU within 0.016 up to 2Θ. Beyond 2Θ, geometric optics adds 0.02–0.065 (most for plates). Size dispersion raises E(≤Θ) of the Gaussian lobe past TAMU's, but leaves E(≤2Θ) near the monodisperse value (0.48 against TAMU 0.44). The energy-weighted RMS of Θ_D is within 2 % of Θ.
+Impact: The difference between synthetic and TAMU ice is mainly lobe shape (Airy core and wings against a Gaussian), not size dispersion. Prediction for T10b: the polydisperse fixture's `mc`−`pvc` deficit will lie near the synthetic one, i.e. crystal optics. For `[O43]`: a lobe-width or energy change taken from these numbers would be a descriptor change (Asm4), which is Joe's decision.
+
+### 2026-12-04 — M12c T15: at HALO geometry, `mc`'s accumulated A_s lies 0.02–0.08 below Hu's relation at the same δ_acc
+Type: fact
+Refs: O48, D26  Source: `scripts/lidar_ms_m12c_analyses.py` (t15) → `lidar_ms_m12c_analyses.json` (`t15`), `lidar_ms_m12c_t15.csv`
+Finding: 48 liquid cases, accumulated from cloud top (liquid class, last-collision split), 840 converged bins. Medians by τ cell 0–0.5 / 0.5–1 / 1–2 / 2–3:
+- `mc`: A_s = 0.90 / 0.82 / 0.75 / 0.71 and δ_acc = 0.020 / 0.038 / 0.051 / 0.060 (max 0.142).
+- A_s,mc − A_s,Hu(δ_acc,mc) = −0.017 / −0.040 / −0.059 / −0.064 (Hu et al. 2006 Eq. 3); the closed form gives the same to 0.001.
+- At τ 2–3 the deviation shrinks with range: −0.076 (3 km), −0.072, −0.065, −0.060 (12 km).
+- The accumulated output of `pvc` is high in both quantities. δ_acc exceeds `mc` by +0.017 at τ 2–3 for C1 and C2 alike, and A_s by +0.018 (+0.025 at 3 km, +0.009 at 12 km).
+Impact: The LaRC heritage relation does not hold at HALO geometry: at a given δ_acc it overstates the single-scatter fraction by up to ≈ 9 % (relative) at τ 2–3. The trend with range is towards Hu's footprint (`[O48]`). Any NURTURE use of the accumulated relation, for example a layer lidar ratio, carries this bias. It is a fact for `[O48]` and S_MS, not a parameter to fit `[D34]`.

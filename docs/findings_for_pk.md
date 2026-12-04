@@ -557,3 +557,40 @@ Finding: `McConfig.wide_classes` (default `()`, off) names the class indices tre
 - an empty wide class touches nothing.
 Interpretation choice: "touched" refers to collisions before the backscattering one. The class of the backscattering collision is the index j, so the T13 table can be formed either way. The campaign runner reads the indices from `case["meta"]["wide_classes"]` and caches `touched_batches`.
 Impact: Session B can run T6 and T11 with the tally on. Which classes count as wide in each case is set when the cases are built (session B).
+
+### 2026-12-04 — M12c T8: Dep10-paper does not overshoot where native is ≥ 0 (passed)
+Type: fact
+Refs: O42  Source: `scripts/lidar_ms_m12c_dep10.py` → `docs/reports/lidar_ms_m12c_dep10.json`, `_dep10_t8.csv`
+Finding: Over 5002 converged bins at τ ≤ 3 (amended rule 1, 81 cached cases; signed bias of total β against `mc`), native is ≥ 0 in 612 bins. In those bins the paper form never overshoots, by the rule fixed before the run: paper < −native − 2 SE in 0 bins, and in no case does its mean fall below minus the native mean. Mean signed bias is +0.93 % native and +0.93 % paper. Only 1 bin moves away by more than 2 SE. The paper form acts where native is < 0 (mean −7.68 → −7.26 %), so mean |bias| drops from 6.85 to 6.49 %.
+Impact: Half of the Dep10 gate is met. T8 says little about overshoot, because in bins where native ≥ 0 the two forms barely differ.
+
+### 2026-12-04 — M12c T9: Dep10 Δr convergence fails the gate in 2 of 53 judged cases; Dep10 stays as coded
+Type: OPEN-candidate
+Refs: O42, D24  Source: `scripts/lidar_ms_m12c_dep10.py` → `docs/reports/lidar_ms_m12c_dep10.json`, `_dep10_t9.csv`
+Finding: `pvc` was run at Δr = 15, 7.5, 3.75 and 1.875 m (sub-bins share the bin's optics; averaged back to 15 m). The rule was fixed before the run:
+- (i) the coded−paper gap at 1.875 m is ≤ ¼ of that at 15 m;
+- (ii) the paper form's mean |error| at 15 m, measured against the Richardson limit, is smaller.
+In 28 of 81 cases the two forms are identical (no clip). 51 of the other 53 pass: typically the gap shrinks at first order (0.33 → 0.045 %), the forms reach a common limit to ≤ 0.08 % (≤ 0.33 % in mixtures), and the paper form's 15 m error is 5–100× smaller. Two cases fail:
+- **liq_a30_r12_R3km** fails (i), in its last bin (τ 2.93). The coded form converges late: gap 6.0, 5.0, 3.6 and 2.2 % from 15 to 1.875 m, then 1.20, 0.64 and 0.33 % at 0.94, 0.47 and 0.23 m, i.e. to the paper form's limit. The paper form is within 0.26 % at 15 m. This failure therefore points towards the paper form.
+- **lay_two_liquid** fails (ii), in the bin at the top of the second liquid layer. At 15 m the paper form is 0.38 % from the converged value and the coded form 0.13 %. Over the case's 7 bins the mean |error| is 0.22 % against 0.18 %. Both converge (gap 0.50 → 0.009 %).
+Per the brief, Dep10 is not switched and no regression is re-frozen.
+Impact: `[O42]` (Dep10 part) stays open. **Decision not taken:** whether a 0.25-point loss at one layer-top bin outweighs gains of up to 5–7 points elsewhere, i.e. whether rule (ii) should be judged per case or pooled. See also the R4 entry below.
+
+### 2026-12-04 — M12c: R4 would fail under Dep10-paper (11.38 % against 10 %); not re-toleranced, not switched
+Type: fact
+Refs: O42  Source: `tests/lidar_ms/test_pvc.py::test_r4_native_vs_h06` evaluated with `pvc.variants(dep10="paper")`
+Finding: Against the Hogan (2006) references, the paper form leaves halo_liquid_30_iso unchanged (4.27 % at τ ≤ 1, 2.21 % at 1 < τ ≤ 3). For halo_liquid_10_iso it raises the 1 < τ ≤ 3 maximum from 8.55 % (coded) to 11.38 %, above R4's 10 %. H06 is itself the reference algorithm of the coded bookkeeping, so agreement with it does not judge consistency. Since T9 failed, nothing switched and R4 still passes.
+Impact: If Joe adopts the paper form, R4 fails for halo_liquid_10_iso and must be reported, not re-toleranced (§C.4.0). **Decision not taken:** R4.
+
+### 2026-12-04 — M12c T2: `tdts` and Dep10 are additive
+Type: fact
+Refs: O42, O45  Source: `scripts/lidar_ms_m12c_dep10.py --t2` → `docs/reports/lidar_ms_m12c_dep10.json` (`t2`), `_dep10_t2.csv`
+Finding: In the 67 cases where `tdts` runs (ωg ≥ ½: liquid, TAMU ice, one layered case; 3371 converged bins at τ ≤ 3), the `tdts` increment of total β is the same under coded and paper Dep10 to 4e-14. Mean signed bias / mean |bias| of total β against `mc`, all bins:
+
+| Form | `pvc` | `pvc+tdts` |
+|---|---|---|
+| coded | −7.58 / 7.89 % | −6.56 / 7.33 % |
+| paper | −7.13 / 7.44 % | −6.12 / 6.90 % |
+
+Liquid alone: `pvc` coded −7.51 / 7.73 %; paper with `tdts` −4.32 / 5.45 %.
+Impact: Handoff decisions 2.1 (`tdts` at HALO) and 2.4 (Dep10) can be taken independently. **Decision not taken:** `tdts` at HALO.

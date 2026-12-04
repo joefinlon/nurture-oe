@@ -652,3 +652,26 @@ Finding: 48 liquid cases, accumulated from cloud top (liquid class, last-collisi
 - At τ 2–3 the deviation shrinks with range: −0.076 (3 km), −0.072, −0.065, −0.060 (12 km).
 - The accumulated output of `pvc` is high in both quantities. δ_acc exceeds `mc` by +0.017 at τ 2–3 for C1 and C2 alike, and A_s by +0.018 (+0.025 at 3 km, +0.009 at 12 km).
 Impact: The LaRC heritage relation does not hold at HALO geometry: at a given δ_acc it overstates the single-scatter fraction by up to ≈ 9 % (relative) at τ 2–3. The trend with range is towards Hu's footprint (`[O48]`). Any NURTURE use of the accumulated relation, for example a layer lidar ratio, carries this bias. It is a fact for `[O48]` and S_MS, not a parameter to fit `[D34]`.
+
+### 2026-12-04 — M12c T5: on 02-17 opaque liquid tops lie 8–11 km below HALO, the signal is lost ≈ 105 m in (τ ≈ 3), and αRρ_fov ≈ 0.07–0.25
+Type: fact
+Refs: G23, G17, G25, O45  Source: `scripts/lidar_ms_m12c_t5.py` → `docs/reports/lidar_ms_m12c_t5.{json,csv}`; C&S `CloudMask/Type`, `WaterExtinction532`, `altSurface`; Aerosol/WV `532_total_attn_bsc`, `gps_alt`
+Finding: Definitions (stated in the script):
+- 10 s cloud pixels: ≥ 50 % of the twenty 0.5 s mask sub-profiles in [t − 5 s, t + 5 s).
+- Liquid top: the highest ≥ 3-bin Type-0 run, > 2.5 km below the aircraft.
+- Signal loss: the first NaN of 10 s β′ below the liquid top.
+- Opaque: the signal is lost within 2 bins of the run's base.
+- α: `WaterExtinction532`; ρ_fov = 0.5 mrad.
+- `altSurface` is NaN in 59 % of liquid profiles (the beam did not reach the surface). A first version filtered on it and so dropped most opaque cases; it is now applied only where the surface was detected.
+
+10 s results, whole flight (1190 profiles with a liquid top, 29 % with cloud above):
+
+| | Opaque (61 %) | Not opaque (39 %) |
+|---|---|---|
+| Range to liquid top, median (10–90 %) | 9.85 km (8.2–11.1) | 8.8 km (7.6–11.0) |
+| Liquid top to signal loss, median (10–90 %) | 105 m (75–165) | 600 m (195–2890) |
+| α, median (10–90 %) | 29 km⁻¹ (16–47) | 16 km⁻¹ (10–42) |
+| αRρ_fov, median (10–90 %) | 0.14 (0.07–0.25) | 0.074 (0.045–0.18) |
+
+The `tdts` window, first cloud top to signal loss plus one margin bin, has a median of 10 bins for opaque cases (90 %: 175, 99 %: 335) and 90 bins otherwise. The 15:30–16:00 segment is ice over liquid: R 7.5–10 km, 31 % opaque, windows with a median of 135 bins (90 %: 212). From the mask alone at 0.5 s, 24,168 profiles have a liquid top; the depth to the first NaN of `Type` has a median of 150 m. The undocumented class 5 ("NLM", `[G17]`) starts a median 120 m below the liquid top in 34 % of profiles. It is reported, not interpreted.
+Impact: The M12a liquid set (R 3–12 km, α 5–60 km⁻¹) brackets NURTURE. The relevant cells are R ≈ 8–11 km and α ≈ 15–45 km⁻¹ at τ ≤ 3, i.e. the 9 and 12 km rows of T1 and T15. A `tdts` window would be short (≈ 10 bins) for single-layer liquid, but 135–335 bins under ice. That needs `wide_coarsen` ≥ 2 to meet Gate3 (T4), and the column above the window has to be handled (T4).

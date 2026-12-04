@@ -702,3 +702,19 @@ Restated provisional M (§C.2.2):
 - Liquid in mixed bins: unchanged; ice in mixed bins: within −4 % to τ 2, −8 % at τ 2–3.
 Also: ice_synthetic_a1_r50 fails the per-case τ ≤ 3 sum check (ε runs differ by 0.083 %, 3.5 SE). With 81 cases the family-wise limit is t* = 4.9, so this is consistent with chance and immaterial.
 Impact: These are the M-term values for S4 (test configuration: case values are test values; TAMU rows rest on the verified reader, T12). The layered rows come from one case each, so their s.d. is within-case spread and does not cover case-to-case variation. T6 (session B) supplies the extension.
+
+### 2026-12-04 — M12c session A: decisions not taken (§C.4.6), for Joe
+Type: OPEN-candidate
+Refs: O42, O43, O45, O48, D34, D28  Source: `docs/reports/lidar_ms_m12c_A.md` §7, `lidar_ms_m12c_A_handoff.md` §2
+Finding: Session A left these to Joe; none is set in code.
+1. The minimum optical depth of flag bit 2 (`lobe_path_tau_min`; no default, so the bit is off).
+2. Dep10: T9 failed its per-case rule in 2 of 53 cases, so the coded form stays. Whether to judge the rule pooled is open.
+3. R4 would be 11.38 % (limit 10 %) under the paper Dep10. It was not re-toleranced.
+4. `tdts` at HALO.
+5. δ_w (`mc` measures 0.39 for the wide-angle class, T3).
+6. The `tdts` window design (margin bin, column above; T4 contradicts §C.2.5 (ii)).
+7. Any lobe width or energy following T10a.
+8. Which classes count as wide for the T13 tally in session B (proposal: liquid).
+
+Not touched: a multi-population `pvc` or any departure beyond Dep1–Dep11, the n-tuple local estimate, the ice near-180° descriptor default, and new dependencies.
+Impact: Session B can run without decisions 1–7. It needs decision 8, or the stated default.

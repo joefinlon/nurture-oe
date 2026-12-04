@@ -58,6 +58,20 @@ def test_p11_normalization_small_sizes(block):
     assert np.all(np.abs(n[small] - 2) <= 2e-3), n[small]
 
 
+def test_rows_aligned_with_isca(block):
+    """M12c T12: g of isca.dat equals <cos theta> of the P11 row of the same size (D <= 100 um) to 5e-4, and
+    a one-row shift is worse by an order of magnitude (P-file rows and isca rows are aligned)."""
+    th = np.deg2rad(block["angle"].values)
+    p = block["P11"].values
+    g_tab = np.trapezoid(p * np.cos(th) * np.sin(th), th, axis=1) / np.trapezoid(p * np.sin(th), th, axis=1)
+    g = block["asymmetry"].values
+    sel = np.flatnonzero(block["dmax"].values <= 100)[1:-1]
+    err0 = np.abs(g_tab[sel] - g[sel])
+    assert err0.max() <= 5e-4, err0.max()
+    for s in (-1, 1):
+        assert np.mean(np.abs(g_tab[sel + s] - g[sel])) > 10 * err0.mean()
+
+
 def test_denormalize_and_mueller(block):
     m = tamu.mueller_elements(block)
     np.testing.assert_allclose(m["P22"], block["P22"].values * block["P11"].values)

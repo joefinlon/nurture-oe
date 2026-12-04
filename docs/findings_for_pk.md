@@ -718,3 +718,9 @@ Finding: Session A left these to Joe; none is set in code.
 
 Not touched: a multi-population `pvc` or any departure beyond Dep1–Dep11, the n-tuple local estimate, the ice near-180° descriptor default, and new dependencies.
 Impact: Session B can run without decisions 1–7. It needs decision 8, or the stated default.
+
+### 2026-12-04 — M12c session B: the T13 wide class is liquid (Joe)
+Type: fact
+Refs: O43  Source: Joe in session, 2026-12-04; `docs/reports/lidar_ms_m12c_A_handoff.md` §2.5, `lidar_ms_m12c_B_prompt.md`
+Finding: For the T13 tally in session B, `McConfig.wide_classes` holds the liquid class index. Its lobe is Θ ≈ 21 mrad at a = 8 µm, against 3.4–8.5 mrad for ice at 20–50 µm. Cases without liquid (T10b, T11) run with the tally off. This settles item 8 of the session-A decisions-not-taken entry.
+Impact: T6 reports narrow-only against touched-by-liquid light for ice classes in layered and mixed cases.

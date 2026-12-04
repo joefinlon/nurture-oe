@@ -63,4 +63,4 @@ Session B can start before the fold, after Joe has read the report. Nothing here
 
 **2.4 δ_w** (H2). T3 measured 0.39. Adopting it would be `[D34]` tuning unless justified independently.
 
-**2.5 T13 classes for session B.** Proposal: the liquid class is "wide" (Θ ≈ 21 mrad against 3.4–8 mrad for ice), so `touched` isolates ice-lobe light that met droplets, which is the mechanism of §C.2.2. Joe to confirm.
+**2.5 T13 classes for session B — decided (Joe, 2026-12-04): the liquid class is the wide class.** Its lobe is Θ ≈ 21 mrad (8 µm droplets), against 3.4–8.5 mrad for 20–50 µm ice, so `touched` isolates ice-lobe light that met droplets, which is the mechanism of §C.2.2. Cases without liquid run with the tally off. The session B prompt is `lidar_ms_m12c_B_prompt.md`.

@@ -325,42 +325,49 @@ Finding: Solver `mc` is built: scalar and polarized, DDIS, roulette, batches on 
 Impact: The reference tier is ready for the M12 campaign. Use ε_ddis ≈ 0.5 and watch the spike diagnostic near layer tops.
 
 ### 2026-11-20 — lidar_ms M12a step 1: spec amendments built (rule 5 tally, P5, X10, K5/K5b, scalar δ, family-wise rule)
+**FOLDED 2026-12-02**
 Type: fact
 Refs: D33, D25, O40  Source: `src/lidar_ms/mc/{transport,estimator,driver}.py`, `src/lidar_ms/{forward,schema}.py`; `tests/lidar_ms/{test_mc_p5,test_mc_scalar,test_mc_polarized,test_polarization,mc_cases}.py`
 Finding: (i) Large-angle-event tally (§C.2.7 rule 5): each packet carries a counter per threshold (`theta_max`, and `McConfig.theta_wide_check` = 0.3 rad); a contribution's class is that count plus one if Θ_d exceeds the threshold. `Returns.beta_wide` of `mc` is class ≥ 2 at `theta_max`; `run_profile` returns classes 0/1/≥2 at both thresholds with batch values. X10 passes: classes sum to the bin total to 1e-12, every order-1 contribution is in class 1, and on the X9 fixture the one-event class follows A3 at τ ≤ 1. On the `halo_liquid_30_iso` lobe fixture (half the extinction isotropic) class ≥ 2 is 9.1 % of the return at 0.1 rad and 8.3 % at 0.3 rad (2e5 packets, whole profile). (ii) P5 passes to 2e-15 relative (orders 3–5, 25 random non-coplanar paths each, Mie spheres a = 0.5 and 2.5 µm, exact S1, S2), comparing all four Stokes elements with V = −2 Im(E_p E_q*) (Bohren & Huffman). Mutations are caught: rotation sense flipped (error ≈ 2), P34 set to zero (≈ 1.2), P34 sign flipped (≈ 2). So P5 also fixes the sign of P34 through V, which P2 could not. The six-distinct-element table lands in its slots through both the local-estimate and the redirection table paths. (iii) K5 is now a regression and passes: C2 under ice gives δ_liq = 0.0669, 0.1947, 0.2907, 0.3559 at **7.5, 22.5, 37.5 and 52.5 m** below liquid top. The build's "deeper bins" are therefore the next three 15 m bins, not 37.5/67.5/97.5 m: the near-equality with C1's liquid-alone K2 values (0.180, 0.293, 0.360 at 37.5/67.5/97.5 m) is a coincidence of depth. (iv) K5b: C2 on the same liquid with the ice removed gives 0.0366, 0.1145, 0.1925, 0.2636, 0.3235, 0.3708 at 7.5–82.5 m, so the ice-induced increment is +0.030, +0.080, +0.098, +0.092, +0.077, +0.059. (v) The derived δ properties of `Returns` are NaN in scalar Monte Carlo mode. (vi) The family-wise multiplier of the M11 build used the level 0.27 %/n with a normal tail, which gives t* = 3.45 for n = 1 and 5.49 for n = 100: about 0.45 SE looser than rule 3. Now t* = Student-t quantile at 0.0074/n (3.00, 4.02, 4.91, 5.03, 5.53 for n = 1, 10, 75, 100, 300) plus the τ ≤ 3 sum within 3 SE, applied in X5, X7 (per bin and per order) and P3. All pass. `pytest tests/lidar_ms`: 321 passed, 1 skipped (P4), no xfail, 57 s.
 Impact: C2 under ice should be read against C2 on the liquid alone (K5b), not against C1: in this case the ice adds 0.03–0.10 to δ_liq in the first 50 m. The wide-angle class lets M12a separate closure error from light that `pvc` leaves out (§C.4.5) and measure wide-angle light at HALO by rule 5 rather than by order ≥ 3.
 
 ### 2026-11-20 — lidar_ms M12a step 2: kick-off prints (C1 vs C2 at equal depths; size of Asm8)
+**FOLDED 2026-12-02**
 Type: fact
 Refs: O40, D26  Source: `scripts/lidar_ms_validation.py kickoff` → `docs/reports/lidar_ms_validation_kickoff.{md,csv}`
 Finding: On the same liquid (30 km⁻¹, a_eq 8 µm, Mie droplet table) with `pvc` native, C2 − C1 in δ_liq is +0.003 in the first 15 m bin and grows to +0.064 deeper down when the liquid is alone. Under ice of optical depth 2 it is −0.26 in the first bin and −0.15 at 300 m. Range alone (8.3 vs 9.3 km) changes δ by ≤ 0.005. Asm8 for the droplet tables (mean of 1 − P33/P11 weighted by P11 sin θ) is 7.4e-4, 4.8e-4 and 3.5e-4 over θ ≤ 0.1 rad for a_eq = 5, 8 and 12 µm, and ≤ 1.1e-4 over θ ≤ Θ.
 Impact: Asm8 is negligible for droplets at 532 nm; any C2 bias found in M12a comes from the single-Gaussian coangle distribution or from `pvc` itself, not from replacing (P22 + P33)/2 by P11. On liquid alone the two closures differ by up to 0.06 in δ, six times the 0.01 yardstick, so M12a can tell them apart.
 
 ### 2026-11-20 — lidar_ms M12a step 3: ε pilot confirms the pair 0.25/0.5; ε = 0.1 fails silently on the thin slab; ice bins cannot meet rule 1(a) at 15 m
+**FOLDED 2026-12-02**
 Type: fact
 Refs: D33, O35, O45  Source: `scripts/lidar_ms_validation.py pilot|timing|estimate` → `docs/reports/lidar_ms_validation_pilot.md` (+ JSON)
 Finding: (i) HALO liquid (30 km⁻¹, 8 µm, polarized, 4e7 packets × 2 seeds) at ε = 0.1/0.25/0.5/0.75: max relative SE of β̂ in the 7 in-cloud τ ≤ 3 bins is 0.68/0.54/0.64/1.38 %, run time 29/26/21/17 s at 16 workers, so the figure of merit 1/(SE²·t) is 746/1309/1136/306. (ii) X8 slab against A5 (2e8 packets × 2 seeds): ε = 0.1 has a bin 15.6 batch SEs off the truth (−34 %), while 0.25, 0.5 and 0.75 stay within 2.1 SE. All ε pairs pass rule 1(c) on both cases, so rule 1(c) catches the ε = 0.1 failure only when the other run is accurate. (iii) The predicted deep-bin SE growth (1−ε)^(−n/2) is not seen at τ ≤ 3 (fitted n_eff from −3 to 1.6). (iv) Throughput saturates at 12 workers (1.5, 1.8 and 1.8e6 packets/s at 8, 12 and 16). (v) Estimate for the campaign at the pair 0.25/0.5: ≈ 9 h at 12–16 workers (11 h at 8), a lower bound. The liquid set converges; 6 of 9 synthetic ice cases and the two layered cases with ice reach the cap (2e9 packets or 30 min), because their 15 m ice bins hold τ of only 0.005–0.05 and need 1e9–3e10 packets for a 1 % SE.
 Impact: Reference runs use ε = 0.25 and 0.5 (rule 1(c) pair). The library default stays 0.1, a decision for Joe (§C.4.6), but the slab shows 0.1 is unsafe for reference work near layer tops. Unless Joe decides otherwise, the ice bias statistics will rest on fewer bins (unconverged bins excluded).
 
 ### 2026-11-20 — TAMUice2016 reader: 532 nm is not native (0.53/0.54 µm); README P34 vs file P43; P43 = −P34 confirmed against Mie; forward peak unresolved for large crystals
+**FOLDED 2026-12-02**
 Type: GAP-update
 Refs: G20, O26, O44, D18  Source: `~/Documents/data/SSP/TAMUice2016-1-0/Data_0.2_15.25/*/Rough*/{isca,P*}.dat`, README_0.2-99um.txt; `src/nurture_oe/ssp/tamuice2016.py`, `tests/test_tamuice2016.py`
 Finding: (i) There is no native 0.532 µm. The neighbours are 0.53 and 0.54 µm, and the reader uses the nearest (0.53 µm) with a warning. (ii) The README calls the fifth element P34 in its text but lists `P43.dat`; the file name is kept. For near-spherical smooth droxtals (D = 2–4 µm) the stored P43/P11 anti-correlates with Lorenz–Mie P34/P11 of equal-volume spheres (m = 1.31, test value; r = −0.70, −0.77, −0.78), so P34 = −P43 (the convention of `lidar_ms` and the Mie fixture, fixed by P5). (iii) ∫P11 sin θ dθ on the native 498-angle grid is 2 within 0.1 % for D ≤ 100 µm, but 1.94 at 1 mm and 1.02 at 10 mm (8_columns, Rough050): the 0.01° first step does not resolve large crystals' forward peaks. (iv) `config/paths.yaml` named `TAMUice2016-1.0` and `TAMUoic2019-1.1`; the folders are `-1-0` and `-1-1` (corrected). (v) M12a bulk tables (exponential PSD in D_max, a = √(⟨A⟩/π), weights N·C_sca, Rough050) at 0.53 µm: 8_columns a = 20/50 µm δ_π = 0.576/0.572, S = 60.3/58.7 sr; single_column 0.556/0.531, 72/83 sr; plate 0.485/0.408, 166/237 sr. Renormalization of the bulk P11 is ≤ 0.15 %. a = 150 µm is not run with TAMUice2016: its lobe (1.1 mrad) is below ten native angle steps.
 Impact: For S1 (lidar LUT): wavelength interpolation 0.53–0.54 µm is an M term [G20]; any lidar use of large crystals needs a forward-peak treatment beyond the native grid. The PSD used here is test configuration only: OE priors may use a different gamma μ (Joe, 2026-11-20).
 
 ### 2026-11-20 — lidar_ms M12a step 4: liquid stage 1 — pvc bias by τ, range interacts with α (stage 2 run), wide-angle light above 2 %, Dep4/Dep10, C1/C2
+**FOLDED 2026-12-02**
 Type: fact
 Refs: D33, D34, O35, O40, O42, O45  Source: `scripts/lidar_ms_validation.py run liquid` / `report` → `docs/reports/lidar_ms_validation_{beta,delta,cases}.csv`, `lidar_ms_validation_tables.md`
 Finding: (i) All 18 stage-1 cases converge under rule 1 in all evaluated bins (291 liquid bins at one-way τ ≤ 3), with 1.6e7–2e9 packets per run (ε = 0.25 and 0.5), 76 min in total at 12 workers. (ii) β̂ bias of `pvc` (native, C2 tables) against `mc`, mean ± s.d. by one-way τ: −1.2 ± 1.4 % (0–0.5), −1.3 ± 2.6 % (0.5–1), −6.2 ± 5.2 % (1–2), −11.9 ± 5.6 % (2–3); worst −23.9 % (60 km⁻¹, a = 5 µm, τ ≈ 3). `pvc` underestimates at depth in every case. (iii) Range interacts with α: at a = 8 µm the mean bias at τ 1–2 goes −11.8, −5.9, −0.5, +0.2 % from 3 to 12 km range at 10 km⁻¹, but +0.1, −2.3, −6.5, −10.4 % at 30 km⁻¹. For τ < 2 the bias roughly follows footprint over mean free path (α R ρ_fov). Stage 2 (the other 30 cases) is therefore being run. (iv) Wide-angle light (§C.2.7 rule 5, ≥ 2 large-angle events, θ_max = 0.1 rad) is 1.0–15 % of the τ ≤ 3 return (at 0.3 rad: 0.5–9.5 %), rising with α and range. It exceeds the 2 % criterion of §C.4.5 in every case except α = 5 km⁻¹ and 10 km⁻¹ at 3 km. `pvc+tdts` reduces the mean |bias| strongly where α ≥ 30 km⁻¹ (8.9 → 2.3 %, 15.9 → 7.7 %) and by ≤ 2.5 points where α ≤ 10 km⁻¹. (v) Dep4-as-coded changes the mean |bias| by ≤ 0.1 point. Dep10-as-paper is closer to `mc` in all 12 cases where it differs (by 0.3–4.6 points of mean |bias|); it is identical to native at α ≥ 30 km⁻¹ beyond 3 km, where the field-of-view clip does not act in the evaluated bins. (vi) δ of the liquid class (yardstick 0.01): in the first liquid bin C1 −0.0009 mean (1 of 18 bins > 0.01, max 0.011) and C2 +0.0016 (none > 0.01, max 0.0066). Deeper, C1 +0.045 (248 of 273 > 0.01, max 0.119) and C2 +0.044 (251 of 273, max 0.081). C2 also exceeds the δ of the one-event class of `mc` by +0.053 on average, so its excess is not caused by wide-angle light.
 Impact: First size of the M term for β rows at HALO in liquid: about 1 % at τ < 1, 6 % at τ 1–2, 12 % at τ 2–3, with a range dependence. No variant or closure is adopted (§C.4.6). The evidence bears on Dep10 [O42] (paper closer), on tdts at HALO for dense liquid [O45], and on C1 vs C2 [O40] (both overestimate δ below the first bin by ≈ 0.04).
 
 ### 2026-11-20 — lidar_ms M12a: `mc` assigns a contribution to the class of the last scatterer, `pvc` to the backscatterer
+**FOLDED 2026-12-02**
 Type: OPEN-candidate
 Refs: D33, O41, O43  Source: §C.2.7 local estimate (P_j(Θ_d) at the final collision); `src/lidar_ms/mc/estimator.py`; liquid stage-1 runs
 Finding: The local estimate splits each contribution by the class j of the collision that sends light to the receiver. `pvc` (H08) splits by the class of the near-180° event. When light backscattered by one class is forward-scattered by another on the way back, `mc` books it under the forward scatterer. In the liquid set the molecular class in cloud therefore appears +69 % (up to +253 %) in `pvc` against `mc`. In liq_a10_r8_R9km at τ = 2.8 the `mc` molecular enhancement over single scattering is 3.0 against 7.8 for `pvc`, about its square root, as expected if only the outgoing half is kept. The liquid class is affected by ≤ 0.2 % (air β ≈ 0.2 % of liquid β). The total over classes is unaffected.
 Impact: The per-class β and δ comparisons are unreliable wherever another class forward-scatters on the return path: liquid under ice (layered set) and both classes in the mixed set [O41, O43]. Also the HSRL molecular channel (an air backscatter event, whatever follows). Option (a), the default unless Joe decides otherwise: report the total return in the layered and mixed sets, with the per-class split marked as not comparable. Option (b): an extra `mc` tally keyed by the class of the (last) large-angle event, which requires each packet to carry that class. This is a change to the reference specification, so Joe's call; it would need the layered and mixed sets re-run (about 1–3 h at 12 workers). The layered and mixed runs are held until Joe answers.
 
 ### 2026-11-20 — lidar_ms: backscatter-class tally added to `mc` (Joe's decision, option (b) of the entry above)
+**FOLDED 2026-12-02**
 Type: fact
 Refs: D33, D34, O41, O43  Source: `src/lidar_ms/mc/{transport,estimator,driver}.py`, `McConfig.backscatter_class`; `tests/lidar_ms/test_mc_backscatter_class.py`; `scripts/lidar_ms_{mcrun,report}.py`
 Finding: (i) With `McConfig.backscatter_class=True`, `run_profile` also returns `backscatter` (N, J, 3, 2) and its batches. Each contribution is booked under the class of its last large-angle event (angle > theta_max), split by event class (0, 1, ≥ 2) and polarization. The packet carries its Stokes vector split by class: Sb[j] = (σ_j/σ) P_j L S / p_mix at a large-angle event; elsewhere the same linear map as S. So Σ_j Sb[j] = S, the polarization of each class is exact, and no random numbers are drawn. The §C.2.7 tallies are unchanged (bit-identical with the flag on), and `Returns` is unchanged. The flag costs ≈ 30 % more run time. (ii) Tests (7, all pass; suite 331 passed, 1 skipped):
@@ -373,6 +380,7 @@ Finding: (i) With `McConfig.backscatter_class=True`, `run_profile` also returns 
 Impact: Per-class β and δ of the layered and mixed sets [O41, O43] are compared with `pvc` on the same split, which is also the HSRL molecular/particulate split. §C.2.7 could name the backscatter-class tally as the reference for per-class comparisons; for Joe and Fable at the next fold.
 
 ### 2026-11-21 — lidar_ms M12a step 5: first size of S_MS for β rows at HALO (all sets)
+**FOLDED 2026-12-02**
 Type: fact
 Refs: O35, D33, D34  Source: `docs/reports/lidar_ms_validation.md` §2, `lidar_ms_validation_beta.csv`
 Finding: 81 cases (48 liquid, 9 synthetic ice, 18 TAMUice2016 ice, 3 layered, 3 mixed), 17.5 h at 12 workers. 24 cases reached the cap, all with ice; liquid and mixed converge everywhere. `pvc` native against `mc`, β̂ bias of the particulate class, mean ± s.d. at one-way τ 0–0.5 / 0.5–1 / 1–2 / 2–3:
@@ -387,6 +395,7 @@ Finding: 81 cases (48 liquid, 9 synthetic ice, 18 TAMUice2016 ice, 3 layered, 3 
 Impact: For S4: the M term for β rows cannot be a single percentage. A first form is a function of τ and class, with a geometry dependence for liquid, and larger for ice than Asm4 suggests. Rows at τ > 2 under another layer carry −30 to −45 %. The bias is systematic, not random, so it belongs in M as a correlated term, or in a correction that Joe would have to approve (D34 forbids tuning F).
 
 ### 2026-11-21 — TAMUice2016 ice: `pvc` 2–4× more biased than on the synthetic fixture; intermediate-angle forward scattering outside the Asm4 lobe
+**FOLDED 2026-12-02**
 Type: OPEN-candidate
 Refs: O44, O35, D34, G20  Source: report §4; bulk tables of `scripts/lidar_ms_cases.py` (exponential PSD, Rough050, 0.53 µm)
 Finding: Mean |bias| of the total return at a = 20 µm is 7–15 % (TAMU) against 2–7 % (synthetic); ice class at τ 0.5–1 is −11 % (columns) and −18 % (plates) against −3.5 %. The bulk TAMU tables have g = 0.75–0.88 and put 7–13 % of the scattered energy between 2Θ and 0.1 rad, and 17–30 % between 2Θ and 0.3 rad (Θ = λ/πa). The synthetic fixture puts ≈ 1 % there. `mc` keeps this light in view at HALO's footprint; it is in the one-event class, since the wide-angle class is only 0.3–3.7 % of the return, and `pvc+tdts` changes the bias by ≤ 3 points. Example, 8_columns a = 20 µm, α = 1 km⁻¹, τ = 2.66: enhancement over single scattering 4.6 (`mc`) against 2.6 (`pvc`). The deficit orders with the intermediate-angle energy (plates worst). C2 δ is high by +0.02–0.05 for the same reason. `isotropic` as the near-180° descriptor lands closer than `table` in 13 of 18 TAMU cases, but only by offsetting this deficit. `yang` is worse than `table` in 31 of 32 ice cases.
@@ -399,6 +408,7 @@ Impact: Asm4 (half the energy in one Gaussian lobe of width λ/(πa)) does not d
 Bears on O44 (choice of descriptor) and on the S1 lidar LUT, which would need the forward energy distribution, not just a_eq.
 
 ### 2026-11-21 — Closures: C2 never materially worse than C1; both overestimate δ below the first bin
+**FOLDED 2026-12-02**
 Type: fact
 Refs: O40, D26  Source: report §5, `lidar_ms_validation_delta.csv`
 Finding: δ bias (closure − `mc`), converged bins, by set:
@@ -412,18 +422,21 @@ C2 exceeds the one-event-class δ of `mc` by at least as much as it exceeds the 
 Impact: The evidence supports C2 for all profile types (the O40 question "C2 for liquid-only profiles"), which removes along-track closure switching. Joe's decision (§C.4.6). Both closures need an M term for δ rows of about 0.04 below the first liquid bin, more in mixtures and under ice.
 
 ### 2026-11-21 — Layered set: flag bit 2 never raised; ice under liquid −33 to −46 % with no flag
+**FOLDED 2026-12-02**
 Type: OPEN-candidate
 Refs: O41, O43  Source: report §9, layered cases (backscatter-class split)
 Finding: In the three layered cases, bit 2 (C1 increment negative) is never raised. At the top of the second layer C1 is too high, not negative: δ 0.139 against `mc` 0.068 in lay_two_liquid, 0.359 against 0.041 under ice. Bit 3 (C1 under another class's lobe) is raised in both liquid-under-ice bins, where C1 fails. Ice under thin liquid (lay_liq_over_ice) has the largest β̂ deficit of the campaign: −33 % at τ 2 and about −46 % at τ 3 (60 m blocks −28 ± 15 %). No flag is raised by either closure there.
 Impact: Bit 2 does not mark the second-layer failure of C1 (O41). The narrow-lobe-under-wide-lobe composition in `pvc` is the weakest regime found. Candidates for Joe: a flag keyed on a narrow-lobe class lying below a wide-lobe class within the field of view, and/or a large M term for such rows. Mixtures show the same mechanism in their liquid class (next entry).
 
 ### 2026-11-21 — Mixed set: liquid class degrades with the ice share; single Gaussian lobe in mixtures
+**FOLDED 2026-12-02**
 Type: fact
 Refs: O43  Source: report §10
 Finding: Total 10 km⁻¹, liquid 8 µm + synthetic ice 50 µm. Liquid-class β̂ bias at τ 2–3 is −12 % (10:1), −19 % (1:1) and −20 % (1:10); at τ 1–2 it is −2, −11 and −16 %. The ice class stays within −4 % to τ 2 at all ratios. The total is worst at 1:1 (−15 % at τ 2–3). `yang` for the ice worsens the total to −8, −19 and −16 % mean. δ of liquid deeper: C2 +0.059, C1 +0.133.
 Impact: O43: one combined Gaussian lobe is adequate for the ice class but not for the droplet return in ice-dominated mixtures. M for liquid rows in mixed-phase bins should grow with the ice extinction fraction.
 
 ### 2026-11-21 — Dep4 immaterial; Dep10-as-paper closer to `mc` in all 53 cases where it differs
+**FOLDED 2026-12-02**
 Type: fact
 Refs: O42  Source: report §7, `pvc.variants(dep4="coded")`, `pvc.variants(dep10="paper")`
 Finding: Over all 81 cases:
@@ -432,6 +445,7 @@ Finding: Over all 81 cases:
 Impact: O42: evidence for adopting Dep10 as in the paper (reverting that departure from the C code) and for keeping Dep4 as is. Joe's decision; the default is unchanged.
 
 ### 2026-11-21 — Wide-angle light at HALO exceeds 2 % in most liquid cases, contrary to the §C.1 regime expectation
+**FOLDED 2026-12-02**
 Type: conflict-with-PK
 Refs: O45, D24  Source: report §8; appendix C §C.1 "Regime" bullet
 Finding: Wide-angle class (§C.2.7 rule 5, θ_max = 0.1 rad) share of the τ ≤ 3 return:
@@ -445,6 +459,7 @@ Finding: Wide-angle class (§C.2.7 rule 5, θ_max = 0.1 rad) share of the τ ≤
 Impact: D24 says `pvc` always and `pvc+tdts` for spaceborne geometry. The evidence suggests `pvc+tdts` for HALO liquid with α ≳ 30 km⁻¹ or α R ρ_fov ≳ 0.1. Its cost is Gate3 (M13). Its `wide_coarsen` accuracy is M12b. Joe's decision. The §C.1 bullet needs amending at the fold.
 
 ### 2026-11-21 — Ice reference bins miss rule 1 at the cap: proposal for the n-tuple local estimate
+**FOLDED 2026-12-02**
 Type: OPEN-candidate
 Refs: D33, D25  Source: report §1; `cache_dir/lidar_ms_validation/run_ice_*.log`
 Finding: 15–23 % of the τ ≤ 3 bins stay unconverged at the cap (2e9 packets or 1800 s per ε run) in each ice set and in the layered set (14.8 % synthetic, 17.7 % columns, 23.0 % plates, 20.1 % layered). The 5 % escalation threshold of the plan is exceeded. All of them fail rule 1(a) (SE ≤ 1 % of β̂) at τ 0.6–3.0, median ≈ 2.4. The cause is the thin 15 m ice bins (τ 0.005–0.05), as the pilot predicted. The 60 m blocks converge (35–50 of 49–50 per case).
@@ -454,6 +469,7 @@ Impact: The ice statistics at τ 2–3 rest on 15–101 bins per table. Options 
 - accept 60 m blocks as the ice reference resolution (a change to rule 1 or to the evaluation grid).
 
 ### 2026-11-21 — TAMUice2016 Monte Carlo runs invalid in the first pass (NaN inverse CDF); fixed and re-run
+**FOLDED 2026-12-02**
 Type: fact
 Refs: D33  Source: commit 2d6a26b; `src/lidar_ms/mc/tables.py`, `scripts/lidar_ms_cases.py`
 Finding: When TAMU's native angle nodes were merged with the refined lobe grid, near-duplicate nodes (spacing ≈ 1e-18 rad) produced zero-width intervals and a NaN inverse CDF of P11. Every packet then died at its first collision, so `mc` showed no multiple scattering and `pvc` appeared up to +335 % high. The rule-1 checks passed because order 1 alone is self-consistent. Fix:
@@ -466,6 +482,7 @@ The 18 TAMU cases were re-run; the other 63 were unaffected.
 Impact: §C.2.7 could add an acceptance check that the mean number of collisions per packet exceeds one in cloud, or that a ladder of orders is populated, so that a degenerate table cannot pass rule 1.
 
 ### 2026-11-21 — lidar_ms M13: all four gates pass; Gate3 needs `wide_coarsen` ≥ 2 and is superlinear in bin count
+**FOLDED 2026-12-02**
 Type: fact
 Refs: D28, O45  Source: `scripts/lidar_ms_benchmark.py` → `docs/reports/lidar_ms_benchmark.{md,json}` (M5 Pro, 18 cores, NumPy 2.5.4, SciPy 1.18.1)
 Finding: Gate1 0.045 s (limit 0.5 s); Gate2 1.19 s (limit 5 s); Gate3 1.47, 0.44 and 0.17 s at `wide_coarsen` 1, 2 and 4 (limit 0.5 s, met at ≥ 2); Gate4 8.1 s for 1e7 polarized packets on 18 cores (limit 2 h). On an 845-bin HALO-length profile, Gate1's case takes 0.18 s, but Gate3's takes 29, 7.1 and 1.9 s at 1, 2 and 4.

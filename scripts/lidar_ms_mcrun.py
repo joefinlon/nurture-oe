@@ -55,7 +55,9 @@ def level_path(case, eps, n, seed, polarized):
 
 
 def backscatter_tally(case):
-    return case["meta"].get("set") in BK_SETS
+    """Backscatter-class tally for a case: case["meta"]["backscatter_class"] if set (session B), else the sets
+    of BK_SETS (M12a)."""
+    return bool(case["meta"].get("backscatter_class", case["meta"].get("set") in BK_SETS))
 
 
 def wide_tally(case):
@@ -66,16 +68,27 @@ def wide_tally(case):
 
 def run_level(case, eps, n, seed, workers, polarized=True, chunk=100_000, force=False):
     """One cached level: dict with the arrays of KEYS plus n, seconds, eps, seed (and backscatter_batches for
-    the sets of BK_SETS, touched_batches if the case names wide classes). A cached level without
-    touched_batches is recomputed when the case asks for it: the other tallies come out bit-identical."""
+    the sets of BK_SETS, touched_batches if the case names wide classes).
+
+    A cached level that lacks a requested tally (backscatter_batches or touched_batches; M12c session B) is
+    recomputed with the same seed and packets into a separate file `<level>_x<tags>.npz`, so the M12a file is
+    never overwritten; the tallies the two share must come out bit-identical (the extra tallies draw no random
+    numbers), which is checked and stored as `identical_to_cache` (1/0) with the list of differing keys."""
     f = level_path(case, eps, n, seed, polarized)
     wide = wide_tally(case)
-    if f.exists() and not force:
-        z = np.load(f)
-        if not wide or "touched_batches" in z.files:
-            return {k: z[k] for k in z.files} | dict(n=int(z["n"]), seconds=float(z["seconds"]))
-    g, o = case["grid"], case["optics"]
     bk = backscatter_tally(case)
+    need = (("backscatter_batches",) if bk else ()) + (("touched_batches",) if wide else ())
+    tags = "".join(t for t, on in (("bk", bk), ("t13", bool(wide))) if on)
+    fx = f.with_name(f.stem + f"_x{tags}.npz")
+    base = None
+    for ff in (f, fx):
+        if ff.exists() and not force:
+            z = np.load(ff)
+            if all(k in z.files for k in need):
+                return {k: z[k] for k in z.files} | dict(n=int(z["n"]), seconds=float(z["seconds"]))
+            if ff is f:
+                base = {k: z[k] for k in z.files}
+    g, o = case["grid"], case["optics"]
     mc = McConfig(n_photons=int(n), chunk=chunk, epsilon_ddis=eps, workers=workers, polarized=polarized,
                   seed=int(seed), backscatter_class=bk, wide_classes=wide)
     t0 = time.perf_counter()
@@ -87,6 +100,14 @@ def run_level(case, eps, n, seed, workers, polarized=True, chunk=100_000, force=
         n=int(n), seconds=dt, eps=eps, seed=int(seed), workers=workers)
     if wide:
         out["wide_classes"] = np.array(wide)
+    if base is not None:
+        shared = [k for k in KEYS + ("backscatter_batches", "touched_batches") if k in base and k in out]
+        diff = [k for k in shared if not np.array_equal(np.asarray(base[k]), np.asarray(out[k]))]
+        out["identical_to_cache"] = np.int64(not diff)
+        out["differing_keys"] = np.array(",".join(diff))
+        print(f"  recomputed {f.name} with {tags}: shared tallies {'bit-identical' if not diff else 'DIFFER: ' + ','.join(diff)}",
+              flush=True)
+        f = fx
     np.savez(f, **out)
     return out
 
@@ -309,16 +330,21 @@ def packets_needed(st, mask, n, polarized=True):
     return float(n * f)
 
 
-def run_case(case, eps_pair, workers, n_start=16_000_000, log=print):
+def run_case(case, eps_pair, workers, n_start=16_000_000, log=print, summary_sub="lidar_ms_validation/summary"):
     """Doubling ladder for one case at the two epsilon values (rule 1, rule 4). Levels are cached; the
-    pooled result and the convergence mask are saved as `<cache>/lidar_ms_validation/summary/<case>.npz`.
+    pooled result and the convergence mask are saved as `<cache>/<summary_sub>/<case>.npz` (session B uses
+    `lidar_ms_validation/summary_b`, so the M12a summaries stay as they were). A cached summary is reused only
+    if it was judged on units and holds every tally the case asks for.
 
     Returns the summary dict.
     """
-    sfile = out_dir("lidar_ms_validation/summary") / f"{case['name']}_{case['key']}.npz"
+    sfile = out_dir(summary_sub) / f"{case['name']}_{case['key']}.npz"
     if sfile.exists():
         z = np.load(sfile, allow_pickle=True)
-        return {k: z[k] for k in z.files}
+        ok = "rule" in z.files and (not backscatter_tally(case) or "backscatter_0" in z.files) and (
+            not wide_tally(case) or "touched_0" in z.files)
+        if ok:
+            return {k: z[k] for k in z.files}
     mask = eval_mask(case)
     pol = True
     levels = {e: [] for e in eps_pair}

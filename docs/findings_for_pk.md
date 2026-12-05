@@ -766,3 +766,35 @@ Finding: The polydisperse Asm4 fixture of T10a was run in `mc` (backscatter spli
 - **Result:** the weighted mean x is 1.79 over 10 cells (median 1.31). The a = 20 µm cells give 1.0–1.5. At a = 50 µm the denominators are small (1.3–7.7 points), so x scatters from −0.8 to 5.6.
 - **Verdict:** near TAMU, i.e. dispersion. A spread of lobe widths alone, with Gaussian lobes and the synthetic δ, produces the TAMU-sized `pvc` deficit. The fixture overshoots TAMU (x > 1), as T10a's energy placement suggests: Gaussian lobes put more energy at angles where `pvc`'s single lobe width fails. So the two hypotheses of the rule are not exhaustive. Dispersion is sufficient; how much crystal optics offsets it is not measured.
 Impact: The TAMU ice M rows (S4) come from `pvc`'s one lobe width per class, so they should transfer to other habits and PSDs according to the PSD's spread of lobe widths rather than its mean size. Any change to the lobe description inside F(x) (e.g. a multi-width `pvc`) is beyond Dep1–Dep11 and [D34]; Joe's decision (§C.4.6). Not attempted.
+
+### 2026-12-05 — M12c: the 18 TAMU cases on the backscatter split; the plate/column difference of the provisional M was a split artefact
+Type: fact
+Refs: D26, D33, O35  Source: `scripts/lidar_ms_m12c_b.py` (sets t11, tamu12), `docs/reports/lidar_ms_m12c_sms_b.md`, `lidar_ms_m12c_b_t11.csv`
+Finding: All 18 TAMU single-layer ice cases of M12a were re-run with `backscatter_class` on (Joe, 2026-12-04). The runs used the same seeds and level cache. The M12a levels lacked the backscatter tally, so they were recomputed into separate `_xbk` files. All 258 recomputed levels (session B in total) are bit-identical to the cache in every shared tally, and 631 of 690 units converged.
+- **`pvc` bias of the ice class on units, τ 0–0.5 / 0.5–1 / 1–2 / 2–3:**
+
+  | Habit | Backscatter split (session B) | Last-collision split (session A, step 6) |
+  |---|---|---|
+  | 8_columns | −1.8 / −7.9 / −11.7 / −23.1 % | −3.5 / −11.3 / −14.0 / −25.6 % |
+  | single_column | −1.5 / −6.3 / −9.3 / −18.9 % | −3.7 / −10.8 / −12.4 / −21.8 % |
+  | plate | −2.1 / −7.8 / −11.9 / −24.3 % | −7.7 / −18.4 / −19.0 / −29.5 % |
+  | all 18 pooled | −1.8 (2.3) / −7.3 (4.9) / −11.0 (9.6) / −21.8 (14.7) % | — |
+
+- The last-collision split books air light that ice later forward-scatters as ice; `pvc` books it as molecular. That inflated the ice-class bias, most of all for plates.
+- Rule 1 at the cap: 8 of 18 cases end at the cap with some units unconverged.
+Impact: The provisional M for TAMU ice (§C.2.2, restated in session A step 6 as −11 % columns, −18 % plates at τ 0.5–1, −22 to −30 % at τ 2–3) should be replaced by the backscatter-split values: about −7 % at τ 0.5–1 for all three habits and −19 to −24 % at τ 2–3. The pooled s.d. at τ 1–3 (10–15 points) is mostly size and α spread (a = 50 µm: −0.1 to −6.4 %; a = 20 µm: −17.5 to −32.7 %, by habit and τ cell). M for S4 should be sized per a, not pooled. T10b was re-evaluated against these summaries: x = 1.78 (was 1.79), verdict unchanged.
+
+### 2026-12-05 — M12c T11: HSRL β_p is nearly free of multiple scattering in TAMU ice; particulate and molecular enhancements agree within 3 %
+Type: fact
+Refs: O33, D22, D26  Source: `scripts/lidar_ms_m12c_b_analyses.py t11` → `lidar_ms_m12c_b_analyses.json` (`t11`), `lidar_ms_m12c_b_t11.csv`
+Finding: The comparison used all 18 TAMU cases (T11's six plus the twelve re-runs), on the backscatter split and on converged 60 m ice units (631). The enhancement over single scattering is η = `mc` / single-scatter attenuated backscatter, taken per class.
+- **The enhancements themselves:** η_p and η_m are 1.2–1.3 at τ 0–0.5, 1.6–1.8 at 0.5–1, 2.8–3.7 at 1–2 and 4.6–7.6 at 2–3. They are larger at a = 50 µm than at 20 µm.
+- **The ratio:** η_p/η_m − 1 is the bias of a β_p retrieved by the HSRL ratio with single-scatter F(x). It is −0.1 to −1.2 % at τ ≤ 1 and −1.3 to −2.9 % at τ 1–3, with every habit and size within ±0.4 points of each other.
+- **`pvc`'s ratio against `mc`'s:** −0.4 to −1.0 % at τ ≤ 1 and −1.4 to −2.9 % at τ 1–3. Its per-class biases are much larger (ice −0.1 to −33 %, molecular +2.7 to −31 %) but largely cancel.
+Impact: For β_p rows (HSRL ratio), the multiple-scattering part of M is ≤ 3 % to τ 3 in single-layer TAMU ice at HALO geometry, whether F(x) uses `pvc` or single scattering. Attenuated-backscatter rows carry the full per-class bias (previous entry). This answers [O33] for ice at HALO; liquid and layered cases were not run with the molecular split here.
+
+### 2026-12-05 — M12c T7 redone with the backscatter split: C2 δ is within 0.004 of `mc` in single-layer TAMU ice
+Type: fact
+Refs: O33, D26  Source: `scripts/lidar_ms_m12c_b_analyses.py t11` (T7 part) → `lidar_ms_m12c_b_t7.csv`, `lidar_ms_m12c_b_analyses.json` (`t11.t7`)
+Finding: 2536 converged ice bins (18 TAMU cases), with `mc` δ of the ice backscatter class. C2 δ minus `mc` δ averages −0.0002 (mean |·| 0.0006, max 0.0043). Single-scatter δ_j minus `mc` δ averages +0.0015 (mean |·| 0.0016, max 0.0092). C2 is closer in 79 % of bins. Session A's +0.025 offset (last-collision split) is gone, as session A expected.
+Impact: In single-layer ice, the closure error in δ is ≤ 0.004 (C2) and ≤ 0.009 (δ_j) at HALO. M for δ rows from closures is small next to other terms, and C2 is confirmed as the default.

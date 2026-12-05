@@ -748,3 +748,21 @@ Finding: T9 was run on the ten T6 cases (pvc only, converged bins, rule as in se
 - All 10 pass.
 Session A's failures (2 of 53) were elsewhere.
 Impact: None by itself: Dep10 stays as coded (session A: T9 failed; R4 would fail under the paper form). These cases add support for the paper form if Joe reopens it.
+
+### 2026-12-05 — M12c T10b: a size-dispersed Gaussian-lobe fixture reproduces, and overshoots, the TAMU `pvc` deficit: the cause is dispersion, not crystal optics
+Type: fact
+Refs: Asm4, D26, D33, D34  Source: `scripts/lidar_ms_m12c_b.py` (set t10b, `poly_tables`), `scripts/lidar_ms_m12c_b_analyses.py t10b`, `docs/reports/lidar_ms_m12c_b_t10b.csv`, `lidar_ms_m12c_b_analyses.json` → t10b
+Finding: The polydisperse Asm4 fixture of T10a was run in `mc` (backscatter split) at a = 20 and 50 µm × α = 0.3 and 1 km⁻¹ (test values); 191 of 198 units converged, and one case hit the cap.
+- **The fixture:** one Gaussian lobe per TAMU 8_columns size node, Θ_D = λ/(π a_D), half the energy in the lobe, weights N(D) C_sca of the exponential PSD; energy fractions as in T10a.
+- **Mean `pvc` bias of total β on units** (fixture / synthetic / TAMU 8_columns):
+
+  | Case | τ 0.5–1 | τ 1–2 | τ 2–3 |
+  |---|---|---|---|
+  | a = 20 µm, α = 1 km⁻¹ | −10.0 / −3.5 / −7.7 % | −26.4 / −6.6 / −22.0 % | −42.7 / −12.2 / −37.1 % |
+  | a = 20 µm, α = 0.3 km⁻¹ | −15.0 / −3.1 / −13.0 % | — | — |
+  | a = 50 µm, α = 1 km⁻¹ | — | −12.2 / −3.9 / −5.4 % | −24.2 / −5.3 / −13.0 % |
+
+- **The rule, fixed before the numbers:** x = (fixture − synthetic)/(TAMU − synthetic), per τ cell where |TAMU − synthetic| > 0.5 points, weighted by units; x < 0.5 means crystal optics.
+- **Result:** the weighted mean x is 1.79 over 10 cells (median 1.31). The a = 20 µm cells give 1.0–1.5. At a = 50 µm the denominators are small (1.3–7.7 points), so x scatters from −0.8 to 5.6.
+- **Verdict:** near TAMU, i.e. dispersion. A spread of lobe widths alone, with Gaussian lobes and the synthetic δ, produces the TAMU-sized `pvc` deficit. The fixture overshoots TAMU (x > 1), as T10a's energy placement suggests: Gaussian lobes put more energy at angles where `pvc`'s single lobe width fails. So the two hypotheses of the rule are not exhaustive. Dispersion is sufficient; how much crystal optics offsets it is not measured.
+Impact: The TAMU ice M rows (S4) come from `pvc`'s one lobe width per class, so they should transfer to other habits and PSDs according to the PSD's spread of lobe widths rather than its mean size. Any change to the lobe description inside F(x) (e.g. a multi-width `pvc`) is beyond Dep1–Dep11 and [D34]; Joe's decision (§C.4.6). Not attempted.

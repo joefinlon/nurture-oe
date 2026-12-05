@@ -724,3 +724,27 @@ Type: fact
 Refs: O43  Source: Joe in session, 2026-12-04; `docs/reports/lidar_ms_m12c_A_handoff.md` §2.5, `lidar_ms_m12c_B_prompt.md`
 Finding: For the T13 tally in session B, `McConfig.wide_classes` holds the liquid class index. Its lobe is Θ ≈ 21 mrad at a = 8 µm, against 3.4–8.5 mrad for ice at 20–50 µm. Cases without liquid (T10b, T11) run with the tally off. This settles item 8 of the session-A decisions-not-taken entry.
 Impact: T6 reports narrow-only against touched-by-liquid light for ice classes in layered and mixed cases.
+
+### 2026-12-05 — M12c T6: with TAMU ice, `pvc` loses up to half of the ice signal under liquid of any τ ≥ 0.3; in mixed bins it misses the liquid-touched part
+Type: fact
+Refs: D26, D33, D34, O43  Source: `scripts/lidar_ms_m12c_b.py` (sets t6a, t6b), `scripts/lidar_ms_m12c_b_analyses.py t6`, `docs/reports/lidar_ms_m12c_b_t6.{md,csv}`, `_t6_touched.csv`, `_t6_bit2.csv`
+Finding: Ten cases (test values [D32]) were run under the amended [D33] with the backscatter split and the T13 tally (liquid = wide class). They are the M12a layered and mixed cases with 8_columns ice (a = 50 µm), and liquid (8 µm, 10 km⁻¹) of τ 0.30, 1.05 and 1.95 directly over ice (1 km⁻¹) with synthetic and 8_columns ice. 345 of 366 units converged; three cases hit the cap. Biases are of the backscatter class, on units, mean (s.d.).
+- **Ice in mixed bins (8_columns):** `pvc` −7 to −12 % at τ ≤ 2 and −12 to −18 % at τ 2–3 (synthetic M12a: −2 to −8 %). `pvc+tdts` −1 to −9 %. The T13 split puts the error in the liquid-touched light. `pvc` misses ice light that liquid never touched by only 0.3–3.5 points (6–8.5 at 1:10). It recovers 0.50–0.90 of the touched light whose last large-angle event is ice; `tdts` recovers 0.62–1.01. This confirms the §C.2.2 mechanism for TAMU ice.
+- **Liquid in mixed bins (8_columns):** −1 to −17 % (`tdts` 0 to −14 %), as in M12a.
+- **Ice under liquid:** −14 to −15 % at τ 0.5–1, −16 to −35 % at τ 1–2 and −19 to −47 % at τ 2–3, almost the same for synthetic and 8_columns ice. `tdts` does not help (within 1.5 points). Deep in the ice the touched share is ≤ 6 % for liquid τ 0.30 and 1.05, and 38–40 % for τ 1.95. Yet the touched part of the bias is −30 to −39 points. The deficit therefore lies in `pvc`, not in missing liquid-touched light. Direct check: `pvc`'s ice signal under liquid, divided by its liquid-free signal × ⟨e^(−2τ_liq)⟩, falls to 0.73 at ice τ 0.9, 0.59 at 2.0 and 0.51 at 3.4. The curve is nearly the same for liquid τ 0.30, 1.05 and 1.95, while `single` gives exactly 1. In `mc`, liquid above the ice only attenuates the light it never scatters. A plausible cause is `pvc`'s single scattered-light population: liquid's wide lobe sets its spatial variance, and the narrow ice light then leaves the field of view. That is not tested here.
+- **Other layered cases:** liquid over ice is within ±1.2 % (`tdts` ≤ +1.8 %); ice over liquid is within ±1 % at τ ≤ 1 and −6.0 (4.4) % at τ 1–2; the first liquid units under ice are −24.8 (5.4) % (2 units).
+- **Bit 2 at test values of `lobe_path_tau_min`** (report only, [O43]):
+  - At 0.01–0.1 it flags every ice unit under liquid (bias −20 to −33 %) and every mixed-bin unit, and never a liquid-over-ice or ice-over-liquid unit (≤ ±3 %).
+  - At 0.3 it misses all 76 ice units under liquid of τ 0.30 (−28.5 and −32.2 %).
+  - At 1 it flags only the deepest units.
+Impact: M rows for ice under liquid and in mixed bins (S4): one case per configuration, so the s.d. is within-case spread. The ice-under-liquid deficit does not depend on liquid τ ≥ 0.3, so it applies wherever the lidar sees ice through any liquid. Bit-2 threshold: Joe's decision. A multi-population `pvc` is a departure beyond Dep1–Dep11 and was not attempted (§C.4.6). The 14 recomputed M12a `lay_liq_over_ice` levels are bit-identical to the cache in every shared tally.
+
+### 2026-12-05 — M12c T9 on the T6 cases: Dep10 Δr convergence passes in all 10 (report only)
+Type: fact
+Refs: Dep10, R4  Source: `scripts/lidar_ms_m12c_b_analyses.py t9x` (`lidar_ms_m12c_dep10.judge_t9`), `docs/reports/lidar_ms_m12c_b_t9x.csv`
+Finding: T9 was run on the ten T6 cases (pvc only, converged bins, rule as in session A).
+- The 15 m gap from the fine-grid limit is 1.0–8.1 % and shrinks to 0.14–1.33 % at 1.875 m (mix_1to10: 0).
+- The paper form is closer in every case: mean error at 15 m is 0.04–0.20 % against 0.23–1.85 % coded.
+- All 10 pass.
+Session A's failures (2 of 53) were elsewhere.
+Impact: None by itself: Dep10 stays as coded (session A: T9 failed; R4 would fail under the paper form). These cases add support for the paper form if Joe reopens it.

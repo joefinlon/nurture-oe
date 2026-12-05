@@ -8,6 +8,13 @@ it, else the last-collision split, as in M12a); only converged units; tau cell f
 unit's bins. Each cell reports mean (s.d.) over units, and the numbers of units, cases and 15 m bins.
 
 Writes docs/reports/lidar_ms_m12c_sms.{json,csv,md}.
+
+Session B (`--session-b`, M12c B step 4): the same table with the rows the session-B runs add or change, written
+to docs/reports/lidar_ms_m12c_sms_b.{json,csv,md}. Changed: the 18 TAMU single-layer ice cases on the
+backscatter-class split (re-run, Joe 2026-12-04; A's rows used the last-collision split) and M12a's
+lay_liq_over_ice (re-run with the T13 tally; same split). Added: the T6 cases (TAMU 8_columns layered and mixed;
+the liquid-over-ice extension at liquid tau 0.3 and 1.95, synthetic and 8_columns ice) and the T10b polydisperse
+fixture (a test fixture, listed for T10b, not an M row). Unchanged rows come from the M12a summaries as in A.
 """
 from __future__ import annotations
 
@@ -50,7 +57,7 @@ def regime(case, kind):
     return f"{st} {kind}"
 
 
-def units_of(case, s):
+def units_of(case, s, regime_fn=None):
     ev = mr.evaluate(case, mr.summary_runs(s))
     mc = rp.mc_reference(s)
     with warnings.catch_warnings():
@@ -65,7 +72,8 @@ def units_of(case, s):
         m_b = (mc["cls_b"][:, b, j] * dr[b]).sum(1)
         m = float(m_b.mean())
         v = float((p.total_by_class[0, b, j] * dr[b]).sum())
-        rows.append(dict(case=case["name"], set=case["meta"].get("set"), regime=regime(case, kind), cls=j, kind=kind,
+        rows.append(dict(case=case["name"], set=case["meta"].get("set"), regime=(regime_fn or regime)(case, kind),
+                         cls=j, kind=kind,
                          bins=f"{b[0]}-{b[-1]}", n_bins=int(b.size), tau=float(case["tau_mid"][b].mean()),
                          converged=bool(conv), split=mc["split"], mc=m,
                          mc_se_pct=float(100 * m_b.std(ddof=1) / np.sqrt(m_b.size) / m),
@@ -132,5 +140,72 @@ def main():
     print(md)
 
 
+def regime_b(case, kind):
+    import lidar_ms_m12c_b_analyses as ba
+    m, nm = case["meta"], case["name"]
+    if m.get("table") == "poly_asm4":
+        return "Ice, polydisperse Asm4 fixture (T10b; not an M row)"
+    if m.get("set") == "ice":
+        return f"Ice, TAMU {m['table']} (backscatter split)"
+    return "T6: " + ba.regime(case, kind)
+
+
+def pooled_regime(r):
+    """Pooled M-candidate rows over the session-B regimes (None: not pooled)."""
+    reg = r["regime"]
+    if r["session"] == "B" and reg.startswith("Ice, TAMU"):
+        return "Ice, TAMU, 3 habits x 2 sizes x 3 alpha (backscatter split)"
+    if reg.startswith("T6: ice under liquid"):
+        return "Ice under liquid, tau_liq 0.30-1.95, synthetic and 8_columns ice (T6)"
+    if reg.startswith("T6: liquid (tau"):
+        return "Liquid over ice, tau_liq 0.30-1.95 (T6)"
+    if reg.startswith("T6: ice in mixed bins"):
+        return "Ice in mixed bins, 8_columns, 3 ratios (T6)"
+    if reg.startswith("T6: liquid in mixed bins"):
+        return "Liquid in mixed bins, 8_columns, 3 ratios (T6)"
+    return None
+
+
+def main_b():
+    import lidar_ms_m12c_b as cb
+    rows = []
+    for name in ("liquid", "liquid2", "ice_synthetic", "layered", "mixed"):
+        for case in lv.set_cases(name):
+            if case["name"] == "lay_liq_over_ice":
+                continue                                   # re-run in session B (t6b)
+            case["meta"].setdefault("set", name)
+            f = mr.out_dir("lidar_ms_validation/summary") / f"{case['name']}_{case['key']}.npz"
+            if not f.exists():
+                continue
+            z = np.load(f, allow_pickle=True)
+            rows += [dict(r, session="A (M12a runs)") for r in units_of(case, {k: z[k] for k in z.files})]
+            print(case["name"], flush=True)
+    for name in ("t11", "tamu12", "t6a", "t6b", "t10b"):
+        for case in cb.set_cases(name):
+            s = cb.summary(case)
+            if s is None:
+                print("missing session-B summary:", case["name"], flush=True)
+                continue
+            rows += [dict(r, session="B") for r in units_of(case, s, regime_b)]
+            print(case["name"], flush=True)
+    keys = list(dict.fromkeys(k for r in rows for k in r))
+    with open(OUT / "lidar_ms_m12c_sms_b.csv", "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=keys)
+        w.writeheader()
+        w.writerows(rows)
+    tab = table(rows)
+    ptab = table([dict(r, regime=pr) for r in rows if (pr := pooled_regime(r))])
+    (OUT / "lidar_ms_m12c_sms_b.json").write_text(json.dumps(dict(rows=tab, pooled=ptab), indent=1))
+    md = ("## Pooled rows (candidates for M; pooling across cases, so the s.d. includes case-to-case spread)\n\n"
+          + markdown(ptab) + "\n\n## All rows\n\n" + markdown(tab))
+    (OUT / "lidar_ms_m12c_sms_b.md").write_text(
+        "# S_MS sizing for β̂ on acceptance units, with session B (M12c B, step 4)\n\n`pvc` native (Dep10 as coded) / "
+        "`mc` − 1 in %, mean (s.d.) over converged units; u = units (60 m ice blocks, 15 m liquid bins), c = cases, "
+        "b = 15 m bins. Per-class `mc` on the backscatter-class split except the synthetic single-layer ice and "
+        "single-layer liquid rows (last-collision, M12a runs). Test values [D32]. Script "
+        "`scripts/lidar_ms_m12c_sms.py --session-b`.\n\n" + md + "\n")
+    print(md)
+
+
 if __name__ == "__main__":
-    main()
+    main_b() if "--session-b" in sys.argv else main()

@@ -798,3 +798,32 @@ Type: fact
 Refs: O33, D26  Source: `scripts/lidar_ms_m12c_b_analyses.py t11` (T7 part) → `lidar_ms_m12c_b_t7.csv`, `lidar_ms_m12c_b_analyses.json` (`t11.t7`)
 Finding: 2536 converged ice bins (18 TAMU cases), with `mc` δ of the ice backscatter class. C2 δ minus `mc` δ averages −0.0002 (mean |·| 0.0006, max 0.0043). Single-scatter δ_j minus `mc` δ averages +0.0015 (mean |·| 0.0016, max 0.0092). C2 is closer in 79 % of bins. Session A's +0.025 offset (last-collision split) is gone, as session A expected.
 Impact: In single-layer ice, the closure error in δ is ≤ 0.004 (C2) and ≤ 0.009 (δ_j) at HALO. M for δ rows from closures is small next to other terms, and C2 is confirmed as the default.
+
+### 2026-12-05 — M12c session B step 4: S_MS sizing with the session-B rows; provisional M restated again
+Type: fact
+Refs: O35, D26, D33, D34  Source: `scripts/lidar_ms_m12c_sms.py --session-b` → `docs/reports/lidar_ms_m12c_sms_b.{md,csv,json}`
+Finding: The table keeps session A's unit-based sizing. It also covers:
+- **Changed:** the 18 TAMU cases (backscatter split) and `lay_liq_over_ice` (re-run with the T13 tally; same numbers).
+- **Added:** the T6 cases.
+- **Listed but not an M row:** the T10b fixture.
+- **New pooled rows** (`pvc` / `mc` − 1, mean (s.d.); units / cases per cell in the .md):
+
+  | Regime | τ 0–0.5 | τ 0.5–1 | τ 1–2 | τ 2–3 |
+  |---|---|---|---|---|
+  | TAMU ice, 18 cases | −1.8 (2.3) % | −7.3 (4.9) % | −11.0 (9.6) % | −21.8 (14.7) % |
+  | Ice under liquid of τ 0.30–1.95, synthetic and 8_columns, 6 cases | −0.7 (1.5) % | −14.3 (6.0) % | −25.4 (12.9) % | −33.7 (13.4) % |
+  | Liquid over ice, 6 cases | −1.2 (0.3) % | +0.1 (0.6) % | −0.3 (1.7) % | — |
+  | Ice in mixed bins, 8_columns, 3 ratios | −7.3 (0.6) % | −9.9 (1.8) % | −9.9 (2.2) % | −15.3 (4.3) % |
+  | Liquid in mixed bins, 8_columns, 3 ratios | −3.4 (2.0) % | −6.2 (3.9) % | −8.0 (5.2) % | −14.5 (4.1) % |
+
+- **Unchanged rows:** single-layer liquid and synthetic ice keep the M12a runs and the last-collision split.
+
+Restated provisional M (§C.2.2), replacing session A's step-6 restatement:
+- **TAMU ice:** about −7 % at τ 0.5–1 for all habits, and −19 to −24 % at τ 2–3. Size matters more than habit (a = 20 µm: −18 to −33 % at τ 1–3; a = 50 µm: ≥ −6.4 %).
+- **Ice under liquid:** −14 % at τ 0.5–1, −25 ± 13 % at τ 1–2 and −34 ± 13 % at τ 2–3, for any liquid τ ≥ 0.3. This replaces the single-case −16 / −41 %. The deficit is `pvc`'s, not missing physics (T6 entry).
+- **Ice in mixed bins:** −7 to −10 % at τ ≤ 2 and −15 % at τ 2–3 with TAMU ice (synthetic: −2 to −8 %).
+- **Liquid in mixed bins:** −3 to −15 %, as before.
+- **Liquid over ice:** within ±1.2 %.
+- **First liquid bins under ice:** −20 to −25 % (2 units per case).
+- **HSRL β_p rows:** ≤ 3 % (T11).
+Impact: These are the M-term values for S4 (test configuration). Mean biases of −7 to −34 % are systematic, so they belong in M as correlated (range-correlated within a profile) terms, or as bias corrections if Joe chooses. Taking a mean bias as a correction inside F(x) would be [D34] tuning; Joe decides. The layered and mixed rows rest on one to six cases per configuration.

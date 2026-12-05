@@ -827,3 +827,16 @@ Restated provisional M (§C.2.2), replacing session A's step-6 restatement:
 - **First liquid bins under ice:** −20 to −25 % (2 units per case).
 - **HSRL β_p rows:** ≤ 3 % (T11).
 Impact: These are the M-term values for S4 (test configuration). Mean biases of −7 to −34 % are systematic, so they belong in M as correlated (range-correlated within a profile) terms, or as bias corrections if Joe chooses. Taking a mean bias as a correction inside F(x) would be [D34] tuning; Joe decides. The layered and mixed rows rest on one to six cases per configuration.
+
+### 2026-12-05 — M12c session B: decisions not taken (§C.4.6), for Joe
+Type: OPEN-candidate
+Refs: O43, O42, O45, O35, D34, Dep10, R4  Source: `docs/reports/lidar_ms_m12c_B.md` §7, `lidar_ms_m12c_AB_handoff.md` §2
+Finding: Session B left these to Joe; none is set in code.
+1. **The minimum optical depth of bit 2** (`lobe_path_tau_min`, [O43]). T6 evidence: 0.01–0.1 flags every ice unit under liquid and every mixed unit, and no clean layer; 0.3 misses ice under τ_liq 0.30.
+2. **A multi-population or multi-width `pvc`.** It is beyond Dep1–Dep11. T6 (ice under liquid: `pvc` alone loses up to half the signal) and T10b (dispersion of lobe widths drives the TAMU deficit) both point at it.
+3. **Mean biases (S_MS, step 4): M or a correction?** They could enter M as range-correlated terms, or as bias corrections in F(x); a correction is [D34].
+4. **Dep10.** T9 passes in all 9 judged T6 cases (session A: 51/53; together 60/62). R4 still fails under the paper form (11.38 %).
+5. **`tdts` at HALO.** In T6 it improves ice in mixed bins by 2–11 points, liquid in mixed bins by ≤ 3, and ice under liquid by ≤ 1.5.
+6. Unchanged from session A: δ_w, the `tdts` window, any lobe width or energy from T10a/T10b.
+Not touched: the n-tuple local estimate, the ice near-180° descriptor default, new dependencies.
+Impact: Items 1–3 decide how S4 builds M for scenes with supercooled liquid over ice.
